@@ -1,0 +1,69 @@
+; =============================================================================
+; VLC Media Player 3.x JAWS Keymap File (vlc.jkm)
+; =============================================================================
+
+[Common Keys]
+; Playback controls virtual navigation
+Tab=MoveToNextPlaybackControl
+Shift+Tab=MoveToPreviousPlaybackControl
+Enter=ActivatePlaybackControl
+JAWSKey+F5=ControlPaneToForeground
+
+; Status bar & playback info
+i=ReadStatusBar
+JAWSKey+PageDown=ReadStatusBar
+
+; Repeat, Shuffle, Mute, and Recording
+l=ToggleRepeat
+r=ToggleShuffle
+m=ToggleMute
+Shift+R=ToggleRecord
+
+; Seeking & Qt editable text horizontal navigation
+RightArrow=VlcRightArrow
+LeftArrow=VlcLeftArrow
+Shift+RightArrow=VlcShiftRightArrow
+Shift+LeftArrow=VlcShiftLeftArrow
+Control+RightArrow=VlcControlRightArrow
+Control+LeftArrow=VlcControlLeftArrow
+Alt+RightArrow=VlcSeekBackOrForward
+Alt+LeftArrow=VlcSeekBackOrForward
+Control+Alt+RightArrow=VlcSeekBackOrForward
+Control+Alt+LeftArrow=VlcSeekBackOrForward
+
+; Volume & Playlist vertical navigation
+UpArrow=VlcUpArrow
+DownArrow=VlcDownArrow
+Control+UpArrow=VlcVolumeKey
+Control+DownArrow=VlcVolumeKey
+
+; Playback speed keys (fallback in addition to automatic UIA Name event)
+[=VlcSpeedKey
+]=VlcSpeedKey
+==VlcSpeedKey
++=VlcSpeedKey
+-=VlcSpeedKey
+
+; Layered panels / anchored playlist / stuck menu escape
+Control+Tab=PushToFront
+Escape=LeaveMenu
+
+; Qt5 Editable Text navigation & selection support
+Home=VlcHome
+Shift+Home=VlcSelectHome
+End=VlcEnd
+Shift+End=VlcSelectEnd
+Delete=VlcDelete
+BackSpace=VlcBackSpace
+Control+BackSpace=VlcControlBackSpace
+Control+Delete=VlcControlDelete
+Control+Shift+RightArrow=VlcSelectNextWord
+Control+Shift+LeftArrow=VlcSelectPreviousWord
+Control+X=VlcCut
+JAWSKey+Shift+DownArrow=VlcSaySelectedText
+
+; Verbosity toggle & Help
+JAWSKey+Shift+V=ToggleVerbosity
+JAWSKey+H=HotKeyHelp
+JAWSKey+F1=ScreenSensitiveHelp
+JAWSKey+Control+Shift+D=VlcDiagnostics

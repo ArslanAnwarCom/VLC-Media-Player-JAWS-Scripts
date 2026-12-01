@@ -1,0 +1,133 @@
+:script MoveToNextPlaybackControl
+:Synopsis Moves to the next visible playback control in VLC's main window.
+:Description In the VLC main playback window, moves virtually to the next visible playback control (wrapping to the first control at the end). In the Media Information dialog, prevents Tab from getting trapped in multiline fields. Elsewhere, performs standard Tab.
+
+:script MoveToPreviousPlaybackControl
+:Synopsis Moves to the previous visible playback control in VLC's main window.
+:Description In the VLC main playback window, moves virtually to the previous visible playback control (wrapping to the last control at the start). In the Media Information dialog, prevents Shift+Tab from getting trapped. Elsewhere, performs standard Shift+Tab.
+
+:script ActivatePlaybackControl
+:Synopsis Activates the currently selected playback control in VLC.
+:Description Activates the playback control selected via Tab/Shift+Tab using UIA Invoke/Toggle/LegacyIAccessible or mouse click fallback, announces checked/unchecked/pressed state, and focuses any dialog that opens.
+
+:script ControlPaneToForeground
+:Synopsis Restores focus to the VLC playback controls pane.
+:Description Use in the main window if Tab navigation between playback controls stops working. Restores focus to the main playback window and announces the current playback control.
+
+:script ReadStatusBar
+:Synopsis Reads current VLC playback information from the status bar.
+:Description Announces the current track title, elapsed time of total time in human-readable format, whether playback is active, and any checked playback modes (such as Repeat or Shuffle).
+
+:script ToggleRepeat
+:Synopsis Toggles VLC Repeat mode and announces its state.
+:Description Sends the Repeat shortcut (L) to VLC and announces whether Repeat mode is checked or unchecked.
+
+:script ToggleShuffle
+:Synopsis Toggles VLC Shuffle/Random mode and announces its state.
+:Description Sends the Shuffle shortcut (R) to VLC and announces whether Shuffle mode is checked or unchecked.
+
+:script ToggleMute
+:Synopsis Toggles VLC audio mute and announces Muted or Unmuted.
+:Description Sends the Mute shortcut (M) to VLC and announces whether audio is muted or unmuted.
+
+:script ToggleRecord
+:Synopsis Toggles VLC recording and announces the state change.
+:Description Sends Shift+R to VLC and announces Recording started or Recording stopped. Recording state changes triggered via menus or toolbar buttons are also announced automatically.
+
+:script VlcSpeedKey
+:Synopsis Changes VLC playback speed and announces the new speed.
+:Description Sends the playback speed keystroke to VLC and checks the status bar to announce the new speed (in addition to automatic UIA Name change notifications).
+
+:script VlcSeekBackOrForward
+:Synopsis Seeks backward or forward and announces elapsed time.
+:Description Sends the VLC seek shortcut and announces the updated elapsed time when verbosity is enabled.
+
+:script VlcVolumeKey
+:Synopsis Adjusts VLC volume and announces the new volume level.
+:Description Sends the volume shortcut to VLC and announces the updated volume percentage when verbosity is enabled.
+
+:script PushToFront
+:Synopsis Brings layered dialogs, panels, or the anchored playlist to the front.
+:Description Focuses any visible VLC floating dialog or panel that JAWS did not focus automatically, or moves focus into the anchored playlist search box or split button.
+
+:script LeaveMenu
+:Synopsis Escapes a stuck VLC menu and restores focus.
+:Description Sends Escape to VLC; if a Qt5 menu item retains focus after closing, restores focus to the parent menu item or the main playback window.
+
+:script ToggleVerbosity
+:Synopsis Toggles elapsed time and volume announcements on or off.
+:Description Persists the setting in vlc.jcf so your preference is remembered across sessions.
+
+:script VlcUpArrow
+:Synopsis Increases volume in the main window or selects the previous playlist item.
+:Description In the playlist, scrolls into view and selects the previous list item. In the main playback window, adjusts volume and announces the level. Elsewhere, performs standard JAWS Prior Line.
+
+:script VlcDownArrow
+:Synopsis Decreases volume in the main window or selects the next playlist item.
+:Description In the playlist, scrolls into view and selects the next list item. In the main playback window, adjusts volume and announces the level. Elsewhere, performs standard JAWS Next Line.
+
+:script VlcRightArrow
+:Synopsis Seeks forward in the main window or moves to next character in Qt edit fields.
+
+:script VlcLeftArrow
+:Synopsis Seeks backward in the main window or moves to previous character in Qt edit fields.
+
+:script VlcShiftRightArrow
+:Synopsis Seeks forward 5 seconds in the main window or selects next character in Qt edit fields.
+
+:script VlcShiftLeftArrow
+:Synopsis Seeks backward 5 seconds in the main window or selects previous character in Qt edit fields.
+
+:script VlcControlRightArrow
+:Synopsis Seeks forward 1 minute in the main window or moves to next word in Qt edit fields.
+
+:script VlcControlLeftArrow
+:Synopsis Seeks backward 1 minute in the main window or moves to previous word in Qt edit fields.
+
+:script VlcSelectNextWord
+:Synopsis Selects the next word in VLC Qt editable text fields.
+
+:script VlcSelectPreviousWord
+:Synopsis Selects the previous word in VLC Qt editable text fields.
+
+:script VlcHome
+:Synopsis Moves to the start of a VLC Qt editable text field and speaks the first character.
+
+:script VlcSelectHome
+:Synopsis Selects to the start of a VLC Qt editable text field.
+
+:script VlcEnd
+:Synopsis Moves to the end of a VLC Qt editable text field.
+
+:script VlcSelectEnd
+:Synopsis Selects to the end of a VLC Qt editable text field.
+
+:script VlcDelete
+:Synopsis Deletes the character or selection in a VLC Qt editable text field and announces the result.
+
+:script VlcBackSpace
+:Synopsis Deletes the previous character or selection in a VLC Qt editable text field and announces the result.
+
+:script VlcControlBackSpace
+:Synopsis Deletes the previous word in a VLC Qt editable text field and announces the removal.
+
+:script VlcControlDelete
+:Synopsis Deletes the next word in a VLC Qt editable text field and announces the removal.
+
+:script VlcCut
+:Synopsis Cuts the selected text in a VLC Qt editable text field and announces the removal.
+
+:script VlcSaySelectedText
+:Synopsis Announces the currently selected text in a VLC Qt editable text field.
+
+:script ScriptFileName
+:Synopsis Announces the VLC Media Player JAWS script name and revision number.
+
+:script VlcDiagnostics
+:Synopsis Announces diagnostic UIA state for troubleshooting VLC JAWS scripts.
+
+:script HotKeyHelp
+:Synopsis Displays the list of VLC JAWS script hotkeys in the Virtual Viewer.
+
+:script ScreenSensitiveHelp
+:Synopsis Announces context-sensitive help for the current VLC window or control.

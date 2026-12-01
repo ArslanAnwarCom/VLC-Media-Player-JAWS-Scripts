@@ -1,0 +1,11 @@
+; =============================================================================
+; VLC Media Player 3.x JAWS Configuration File (vlc.jcf)
+; =============================================================================
+
+[Options]
+UseVirtualPCCursor=0
+
+[VLC]
+; 1 = Announce elapsed time when seeking and volume when adjusting volume
+; 0 = Silent seeking and volume changes
+ReportTimeAndVolume=1

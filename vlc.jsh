@@ -1,0 +1,104 @@
+; =============================================================================
+; VLC Media Player 3.x JAWS Scripts - Header File (vlc.jsh)
+; Ported from the NVDA VLC Add-on (by Javi Dominguez) with recording and
+; playback speed announcements.
+; =============================================================================
+
+Const
+	; Script version / revision announced on JAWSKey+Q
+	VLC_SCRIPT_REVISION = "1.0.6",
+
+	; VLC Qt5 window class names and window titles
+	VLC_CLASS_MAIN = "Qt5QWindowIcon",
+	VLC_CLASS_TOOL = "Qt5QWindowToolSaveBits",
+	VLC_CLASS_POPUPMENU = "#32768",
+	VLC_WND_PLAYLIST = "PlaylistWidgetClassWindow",
+	VLC_WND_STANDARD_PL = "StandardPLPanelClassWindow",
+
+	; Window styles matched in VLC 3.x Qt5 UI
+	VLC_STYLE_EMBEDDED_WND = 1442840576,
+	VLC_STYLE_MEDIAINFO_EDIT = -1764884480,
+
+	; INI configuration file and keys (persisted in vlc.jcf)
+	VLC_CONFIG_FILE = "vlc.jcf",
+	VLC_CONFIG_SECTION = "VLC",
+	VLC_KEY_REPORT_TIME_VOL = "ReportTimeAndVolume",
+
+	; MSAA LegacyIAccessible state bitmasks (prefixed to avoid header collisions)
+	VLC_MSAA_STATE_UNAVAILABLE = 0x00000001,
+	VLC_MSAA_STATE_SELECTED    = 0x00000002,
+	VLC_MSAA_STATE_FOCUSED     = 0x00000004,
+	VLC_MSAA_STATE_PRESSED     = 0x00000008,
+	VLC_MSAA_STATE_CHECKED     = 0x00000010,
+	VLC_MSAA_STATE_INVISIBLE   = 0x00008000,
+	VLC_MSAA_STATE_OFFSCREEN   = 0x00010000,
+
+	; MSAA LegacyIAccessible role IDs
+	VLC_MSAA_ROLE_MENUBAR      = 0x00000002,
+	VLC_MSAA_ROLE_GRIP         = 0x00000004,
+	VLC_MSAA_ROLE_WINDOW       = 0x00000009,
+	VLC_MSAA_ROLE_MENUPOPUP    = 0x0000000B,
+	VLC_MSAA_ROLE_MENUITEM     = 0x0000000C,
+	VLC_MSAA_ROLE_PANE         = 0x00000010,
+	VLC_MSAA_ROLE_DIALOG       = 0x00000012,
+	VLC_MSAA_ROLE_BORDER       = 0x00000013,
+	VLC_MSAA_ROLE_STATUSBAR    = 0x00000017,
+	VLC_MSAA_ROLE_LISTITEM     = 0x00000022,
+	VLC_MSAA_ROLE_STATICTEXT   = 0x00000029,
+	VLC_MSAA_ROLE_TEXT         = 0x0000002A,
+	VLC_MSAA_ROLE_PUSHBUTTON   = 0x0000002B,
+	VLC_MSAA_ROLE_CHECKBUTTON  = 0x0000002C,
+	VLC_MSAA_ROLE_SPINBUTTON   = 0x00000034,
+	VLC_MSAA_ROLE_BUTTONMENU   = 0x00000039,
+	VLC_MSAA_ROLE_SPLITBUTTON  = 0x0000003E,
+
+	; Timing delays (in tenths of a second for JAWS ScheduleFunction/Delay)
+	VLC_DELAY_SHORT = 1,
+	VLC_DELAY_STATE = 2,
+
+	; Repeat/Shuffle button offset from end of playback controls (matches NVDA)
+	VLC_CHECK_SHUFFLE = 1,
+	VLC_CHECK_REPEAT  = 2,
+
+	; VLC 3-state loop mode values
+	VLC_LOOP_NONE = 0,
+	VLC_LOOP_ALL  = 1,
+	VLC_LOOP_ONE  = 2,
+
+	; Character classes for Qt editable text word navigation
+	VLC_ALPHANUM = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+	VLC_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+
+Globals
+	; JAWS UIA Script API objects
+	object g_oUIA,
+	object g_oUIAEvents,
+	handle g_hEventMainWnd,
+
+	; Playback control navigation & state tracking
+	int g_iTpItemIndex,
+	int g_bAnchoredPlaylist,
+	int g_bIsRecording,
+	int g_iLoopMode,
+	int g_bRepeatCheckedBefore,
+	int g_bIsMuted,
+	int g_bMuteDescWasUnmute,
+	string g_sLastSpeed,
+	int g_bReportTimeAndVolume,
+	string g_sLastSpinValue,
+
+	; Scheduled callback handles
+	int g_iSeekTimer,
+	int g_iVolumeTimer,
+	int g_iRepeatTimer,
+	int g_iShuffleTimer,
+	int g_iSpeedTimer,
+	int g_iRecordTimer,
+	int g_iMuteTimer,
+
+	; Qt5 Editable Text virtual caret & selection state
+	int g_iFakeCaret,
+	int g_iStartSelection,
+	string g_sLastEditValue,
+	string g_sLastEditIdentity,
+	string g_sTypeBuffer
