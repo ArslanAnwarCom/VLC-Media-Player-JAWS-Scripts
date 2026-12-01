@@ -1,6 +1,6 @@
 # VLC Media Player JAWS Scripts
 
-Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, ported from the [VLC NVDA Add-on](https://github.com/javidominguez/VLC) by Javi Dominguez and enhanced with 3-state loop, mute, recording, and playback speed announcements.
+Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, ported from the [VLC NVDA Add-on] by Javi Dominguez and enhanced with 3-state loop, mute, recording, and playback speed announcements.
 
 ## Requirements
 
@@ -54,9 +54,10 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 
 ### Option 1: Graphical Installer (Recommended)
 1. Download and run `VLC_JAWS_Scripts_Installer.exe` from the Releases page.
-2. Click **Next** on the Welcome screen.
-3. All compatible installed JAWS versions are detected and pre-selected; use `Up`/`Down Arrow` and `Spacebar` to adjust selections if needed, then press **Install** (`Alt+I`).
-4. Any existing `vlc.*` script files are backed up automatically to a timestamped `vlc_backup_*` subfolder, and `vlc.jss` is compiled into `vlc.jsb` automatically for each selected JAWS version.
+2. If previous VLC JAWS scripts are already installed, Setup will ask whether to uninstall them first. Choose **Yes** to remove the previous scripts and proceed to the installation wizard (choosing **No** cancels installation).
+3. Click **Next** on the Welcome screen.
+4. All compatible installed JAWS versions are detected and pre-selected; use `Up`/`Down Arrow` and `Spacebar` to adjust selections if needed, then press **Install** (`Alt+I`).
+5. The scripts are installed and compiled automatically into `vlc.jsb` for each selected JAWS version.
 
 ### Option 2: Manual Installation (ZIP Archive)
 1. Download `VLC_JAWS_Scripts_v*.zip` and extract all files directly into your JAWS user settings folder:
@@ -66,17 +67,7 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
    *(Replace `enu` with your JAWS language folder if you use a non-English JAWS installation.)*
 2. Open VLC Media Player, press `JAWSKey+0` to open `vlc.jss` in JAWS Script Manager, and press `Control+S` to compile `vlc.jsb` for your JAWS version.
 
-## Building from Source
-
-To rebuild the NSIS installer (`VLC_JAWS_Scripts_Installer.exe`) and the release `.zip` archive after modifying the scripts:
-
-1. Install [NSIS 3.x](https://nsis.sourceforge.io/).
-2. Run the build script from the repository root in PowerShell:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File ".\installer\build_installer.ps1"
-   ```
-
 ## Credits & License
 
 - Ported from the [VLC NVDA Add-on](https://github.com/javidominguez/VLC) originally created by Javi Dominguez.
-- Covered by the **GNU General Public License**; see [COPYING.txt](COPYING.txt) for details.
+- Covered by the **GNU General Public License**. 
