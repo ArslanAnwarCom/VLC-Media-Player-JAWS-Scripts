@@ -1,6 +1,6 @@
 # VLC Media Player JAWS Scripts
 
-Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, ported from the [VLC NVDA Add-on] by Javi Dominguez and enhanced with 3-state loop, mute, recording, and playback speed announcements.
+Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, ported from the [VLC NVDA Add-on](https://github.com/javidominguez/VLC) by Javi Dominguez and enhanced with 3-state loop, mute, recording, and playback speed announcements.
 
 ## Requirements
 
@@ -53,14 +53,14 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 ## Installation
 
 ### Option 1: Graphical Installer (Recommended)
-1. Download and run `VLC_JAWS_Scripts_Installer.exe` from the Releases page.
+1. Download and run `VLC_JAWS_Scripts_Installer.exe` from the [Releases](https://github.com/ArslanAnwarCom/VLC-Media-Player-JAWS-Scripts/releases) page.
 2. If previous VLC JAWS scripts are already installed, Setup will ask whether to uninstall them first. Choose **Yes** to remove the previous scripts and proceed to the installation wizard (choosing **No** cancels installation).
 3. Click **Next** on the Welcome screen.
 4. All compatible installed JAWS versions are detected and pre-selected; use `Up`/`Down Arrow` and `Spacebar` to adjust selections if needed, then press **Install** (`Alt+I`).
 5. The scripts are installed and compiled automatically into `vlc.jsb` for each selected JAWS version.
 
 ### Option 2: Manual Installation (ZIP Archive)
-1. Download `VLC_JAWS_Scripts_v*.zip` and extract all files directly into your JAWS user settings folder:
+1. Download `VLC_JAWS_Scripts_*.zip` from the [Releases](https://github.com/ArslanAnwarCom/VLC-Media-Player-JAWS-Scripts/releases) page and extract all files directly into your JAWS user settings folder:
    ```text
    %APPDATA%\Freedom Scientific\JAWS\<version>\Settings\enu
    ```
@@ -70,4 +70,4 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 ## Credits & License
 
 - Ported from the [VLC NVDA Add-on](https://github.com/javidominguez/VLC) originally created by Javi Dominguez.
-- Covered by the **GNU General Public License**. 
+- Covered by the **GNU General Public License**.
