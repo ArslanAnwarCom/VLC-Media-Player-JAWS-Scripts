@@ -61,6 +61,10 @@ Void Function CancelAllVlcTimers ()
 		UnscheduleFunction (g_iMuteTimer)
 		g_iMuteTimer = 0
 	endIf
+	if g_iPlaylistTimer then
+		UnscheduleFunction (g_iPlaylistTimer)
+		g_iPlaylistTimer = 0
+	endIf
 EndFunction
 
 Int Function EnsureUIA ()
@@ -184,6 +188,24 @@ Int Function IsSpeedString (string sText)
 	endIf
 	sNumPart = StringReplaceSubstrings (SubString (sClean, 1, iLen - 1), ".", "")
 	return IsDigitsOnly (sNumPart)
+EndFunction
+
+Void Function SpeakSpeedValue (string sSpeed)
+	var
+		string sClean,
+		string sMsg
+
+	sClean = TrimString (sSpeed)
+	if StringIsBlank (sClean) then
+		sClean = "1.00x"
+	endIf
+	if StringLower (sClean) == "1.00x" || StringLower (sClean) == "1.0x" || StringLower (sClean) == "1x" then
+		sMsg = FormatString (msgNormalSpeed, sClean)
+	else
+		sMsg = FormatString (msgSpeed, sClean)
+	endIf
+	SayMessage (OT_STATUS, sMsg)
+	BrailleMessage (sMsg)
 EndFunction
 
 String Function ComposeTime (string sRawTime)
@@ -510,81 +532,6 @@ Int Function IsInMenu ()
 	return FALSE
 EndFunction
 
-Int Function IsVlcMainPlaybackWindow ()
-	; True when focus is on VLC's main playback window (not in a dialog, menu,
-	; edit box, playlist item, combo box, spin button, etc.)
-	var
-		handle hFg,
-		object oMain,
-		object oFocus,
-		int iType,
-		int iRole
-
-	if UserBufferIsActive () || IsInMenu () then
-		return FALSE
-	endIf
-
-	hFg = GetForegroundWindow ()
-	if !hFg || GetWindowClass (hFg) != VLC_CLASS_MAIN then
-		return FALSE
-	endIf
-
-	oMain = GetUIAElementForHandle (hFg)
-	if !IsMainWindowElement (oMain) then
-		return FALSE
-	endIf
-
-	oFocus = GetFocusedUIAElement ()
-	if !oFocus then
-		return TRUE
-	endIf
-
-	iType = oFocus.ControlType
-	iRole = GetLegacyRole (oFocus)
-
-	; If focused on an interactive child (edit, list item, tree item, combo,
-	; spin button, dialog, tab item, checkbox/button inside anchored playlist),
-	; let that control handle its own keys instead of treating as main canvas.
-	if iType == UIA_EditControlTypeId
-	|| iType == UIA_ListItemControlTypeId
-	|| iType == UIA_TreeItemControlTypeId
-	|| iType == UIA_ComboBoxControlTypeId
-	|| iType == UIA_SpinnerControlTypeId
-	|| iType == UIA_TabItemControlTypeId
-	|| iType == UIA_MenuItemControlTypeId
-	|| iType == UIA_MenuControlTypeId
-	|| iRole == VLC_MSAA_ROLE_LISTITEM
-	|| iRole == VLC_MSAA_ROLE_SPINBUTTON then
-		return FALSE
-	endIf
-
-	; If focused inside the anchored playlist panel (SplitButton / List / Edit)
-	if IsInsidePlaylistPanel (oFocus) then
-		return FALSE
-	endIf
-
-	return TRUE
-EndFunction
-
-Int Function IsInsidePlaylistPanel (object oElem)
-	var
-		object oCur,
-		int iDepth,
-		string sName
-
-	oCur = oElem
-	iDepth = 0
-	while oCur && iDepth < 8
-		sName = oCur.Name
-		if sName == VLC_WND_PLAYLIST || sName == VLC_WND_STANDARD_PL then
-			return TRUE
-		endIf
-		oCur = GetParentElement (oCur)
-		iDepth = iDepth + 1
-	endWhile
-	return FALSE
-EndFunction
-
 Int Function IsStatusBarElement (object oElem)
 	var
 		object oChildren,
@@ -644,6 +591,180 @@ Object Function GetStatusBarElement (object oMain)
 	endIf
 
 	return Null ()
+EndFunction
+
+Object Function GetVlcCentralPane (object oMain)
+	var
+		object oChildren,
+		object oChild,
+		int i,
+		int iType
+
+	if !oMain then
+		return Null ()
+	endIf
+
+	oChildren = oMain.FindAll (TreeScope_Children, FSUIACreateTrueCondition ())
+	if !oChildren then
+		return Null ()
+	endIf
+
+	i = 0
+	while i < oChildren.Count
+		oChild = oChildren (i)
+		iType = oChild.ControlType
+		if iType != UIA_TitleBarControlTypeId
+		&& iType != UIA_MenuBarControlTypeId
+		&& !IsStatusBarElement (oChild) then
+			return oChild
+		endIf
+		i = i + 1
+	endWhile
+
+	return Null ()
+EndFunction
+
+Object Function GetPlaylistPanel (object oMain)
+	; In VLC 3.x UIA, the anchored playlist lives inside CentralPane child 0 (Pane)
+	; whenever toggled open (Ctrl+L) and contains a Tree (playlist/sources) or Edit (search box).
+	var
+		object oCentral,
+		object oPane,
+		object oTree,
+		object oEdit
+
+	if !oMain then
+		return Null ()
+	endIf
+
+	oCentral = GetVlcCentralPane (oMain)
+	if !oCentral then
+		return Null ()
+	endIf
+
+	oPane = GetNthChildElement (oCentral, 0)
+	if !oPane then
+		return Null ()
+	endIf
+
+	oTree = oPane.FindFirst (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_TreeControlTypeId))
+	if oTree && IsElementVisibleAndEnabled (oTree) then
+		return oPane
+	endIf
+
+	oEdit = oPane.FindFirst (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_EditControlTypeId))
+	if oEdit && IsElementVisibleAndEnabled (oEdit) then
+		return oPane
+	endIf
+
+	return Null ()
+EndFunction
+
+Int Function IsAnchoredPlaylistVisible (object oMain)
+	if GetPlaylistPanel (oMain) then
+		return TRUE
+	endIf
+	return FALSE
+EndFunction
+
+Int Function IsInsidePlaylistPanel (object oElem)
+	var
+		handle hMain,
+		object oMain,
+		object oPlaylist,
+		object oCur,
+		int iDepth,
+		string sName
+
+	if !oElem then
+		return FALSE
+	endIf
+
+	hMain = GetVlcMainWindowHandle ()
+	if hMain then
+		oMain = GetUIAElementForHandle (hMain)
+		oPlaylist = GetPlaylistPanel (oMain)
+	endIf
+
+	oCur = oElem
+	iDepth = 0
+	while oCur && iDepth < 12
+		sName = oCur.Name
+		if sName == VLC_WND_PLAYLIST || sName == VLC_WND_STANDARD_PL then
+			return TRUE
+		endIf
+		if oPlaylist && FSUIACompareElements (oCur, oPlaylist) then
+			return TRUE
+		endIf
+		oCur = GetParentElement (oCur)
+		iDepth = iDepth + 1
+	endWhile
+	return FALSE
+EndFunction
+
+Int Function IsVlcMainPlaybackWindow ()
+	; True when focus is on VLC's main playback canvas (not in a dialog, menu,
+	; anchored playlist mode, edit box, list/tree, combo box, spin button, etc.)
+	var
+		handle hFg,
+		object oMain,
+		object oFocus,
+		int iType,
+		int iRole
+
+	if UserBufferIsActive () || IsInMenu () then
+		return FALSE
+	endIf
+
+	hFg = GetForegroundWindow ()
+	if !hFg || GetWindowClass (hFg) != VLC_CLASS_MAIN then
+		return FALSE
+	endIf
+
+	oMain = GetUIAElementForHandle (hFg)
+	if !IsMainWindowElement (oMain) then
+		return FALSE
+	endIf
+
+	; When VLC's anchored Playlist view (Ctrl+L) is open inside the main window,
+	; let Tab/Shift+Tab/Arrows/Enter navigate the Playlist controls natively
+	; instead of cycling the bottom playback controls (Mute, Volume, etc.).
+	if IsAnchoredPlaylistVisible (oMain) then
+		return FALSE
+	endIf
+
+	oFocus = GetFocusedUIAElement ()
+	if !oFocus then
+		return TRUE
+	endIf
+
+	iType = oFocus.ControlType
+	iRole = GetLegacyRole (oFocus)
+
+	if iType == UIA_EditControlTypeId
+	|| iType == UIA_ListControlTypeId
+	|| iType == UIA_ListItemControlTypeId
+	|| iType == UIA_TreeControlTypeId
+	|| iType == UIA_TreeItemControlTypeId
+	|| iType == UIA_HeaderControlTypeId
+	|| iType == UIA_SplitButtonControlTypeId
+	|| iType == UIA_DataGridControlTypeId
+	|| iType == UIA_DataItemControlTypeId
+	|| iType == UIA_ComboBoxControlTypeId
+	|| iType == UIA_SpinnerControlTypeId
+	|| iType == UIA_TabItemControlTypeId
+	|| iType == UIA_MenuItemControlTypeId
+	|| iType == UIA_MenuControlTypeId
+	|| iRole == VLC_MSAA_ROLE_LISTITEM
+	|| iRole == VLC_MSAA_ROLE_SPINBUTTON then
+		return FALSE
+	endIf
+
+	if IsInsidePlaylistPanel (oFocus) then
+		return FALSE
+	endIf
+
+	return TRUE
 EndFunction
 
 ; =============================================================================
@@ -728,8 +849,7 @@ Void Function VlcUIA_PropertyChangedEvent (object oElement, int iPropertyId, var
 				sClean = StringLower (sName)
 				if sClean != g_sLastSpeed then
 					g_sLastSpeed = sClean
-					SayFormattedMessage (OT_STATUS, msgSpeed, sName)
-					BrailleMessage (FormatString (msgSpeed, sName))
+					SpeakSpeedValue (sName)
 				endIf
 			endIf
 		endIf
@@ -777,6 +897,7 @@ Void Function AutoStartEvent ()
 	g_iSpeedTimer = 0
 	g_iRecordTimer = 0
 	g_iMuteTimer = 0
+	g_iPlaylistTimer = 0
 	g_iFakeCaret = 0
 	g_iStartSelection = -1
 	g_sLastEditValue = ""
@@ -842,37 +963,6 @@ Int Function IsContainerOrIgnoredControl (object oElem)
 	endIf
 
 	return FALSE
-EndFunction
-
-Object Function GetVlcCentralPane (object oMain)
-	var
-		object oChildren,
-		object oChild,
-		int i,
-		int iType
-
-	if !oMain || !EnsureUIA () then
-		return Null ()
-	endIf
-
-	oChildren = oMain.FindAll (TreeScope_Children, FSUIACreateTrueCondition ())
-	if !oChildren then
-		return Null ()
-	endIf
-
-	i = 0
-	while i < oChildren.Count
-		oChild = oChildren (i)
-		iType = oChild.ControlType
-		if iType != UIA_TitleBarControlTypeId
-		&& iType != UIA_MenuBarControlTypeId
-		&& !IsStatusBarElement (oChild) then
-			return oChild
-		endIf
-		i = i + 1
-	endWhile
-
-	return Null ()
 EndFunction
 
 Object Function GetControlsToolbar (object oMain)
@@ -1653,8 +1743,7 @@ Void Function CheckSpeedChangeDelayed ()
 		sClean = StringLower (sSpeed)
 		if sClean != g_sLastSpeed then
 			g_sLastSpeed = sClean
-			SayFormattedMessage (OT_STATUS, msgSpeed, sSpeed)
-			BrailleMessage (FormatString (msgSpeed, sSpeed))
+			SpeakSpeedValue (sSpeed)
 		endIf
 	endIf
 EndFunction
@@ -1729,57 +1818,91 @@ EndFunction
 
 Object Function GetAnchoredPlaylistTarget (object oMain)
 	var
-		object oCentral,
 		object oPanel,
-		object oSub,
-		object oTarget,
-		object oAll,
+		object oTrees,
+		object oTree,
+		object oHeaderCond,
+		object oEdit,
+		object oSplit,
 		int i
 
-	if !oMain || !EnsureUIA () then
+	if !oMain then
 		return Null ()
 	endIf
 
-	; Primary 1: Search box in anchored playlist (getChild(2).getChild(1).getChild(2).getChild(2))
-	oCentral = GetNthChildElement (oMain, 2)
-	if oCentral then
-		oPanel = GetNthChildElement (oCentral, 1)
-		if oPanel then
-			oSub = GetNthChildElement (oPanel, 2)
-			if oSub then
-				oTarget = GetNthChildElement (oSub, 2)
-				if oTarget && oTarget.ControlType == UIA_EditControlTypeId && IsElementVisibleAndEnabled (oTarget) then
-					return oTarget
-				endIf
-			endIf
-
-			; Primary 2: SplitButton in anchored playlist (getChild(2).getChild(1).getChild(1).getChild(3))
-			oSub = GetNthChildElement (oPanel, 1)
-			if oSub then
-				oTarget = GetNthChildElement (oSub, 3)
-				if oTarget && (oTarget.ControlType == UIA_SplitButtonControlTypeId || GetLegacyRole (oTarget) == VLC_MSAA_ROLE_SPLITBUTTON) && IsElementVisibleAndEnabled (oTarget) then
-					return oTarget
-				endIf
-			endIf
-		endIf
+	oPanel = GetPlaylistPanel (oMain)
+	if !oPanel then
+		return Null ()
 	endIf
 
-	; Fallback: find visible Edit or SplitButton inside PlaylistWidgetClassWindow
-	oAll = oMain.FindAll (TreeScope_Descendants, FSUIACreateTrueCondition ())
-	if oAll then
+	; Prefer the playlist tracks Tree (the Tree with Title/Duration/Artist column headers)
+	oTrees = oPanel.FindAll (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_TreeControlTypeId))
+	if oTrees && oTrees.Count > 0 then
+		oHeaderCond = FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_HeaderControlTypeId)
 		i = 0
-		while i < oAll.Count
-			oTarget = oAll (i)
-			if (oTarget.ControlType == UIA_EditControlTypeId || oTarget.ControlType == UIA_SplitButtonControlTypeId)
-			&& IsElementVisibleAndEnabled (oTarget)
-			&& IsInsidePlaylistPanel (oTarget) then
-				return oTarget
+		while i < oTrees.Count
+			oTree = oTrees (i)
+			if IsElementVisibleAndEnabled (oTree) && oTree.FindFirst (TreeScope_Children, oHeaderCond) then
+				return oTree
 			endIf
 			i = i + 1
 		endWhile
+		if IsElementVisibleAndEnabled (oTrees (0)) then
+			return oTrees (0)
+		endIf
+	endIf
+
+	; Next prefer the Playlist Search box
+	oEdit = oPanel.FindFirst (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_EditControlTypeId))
+	if oEdit && IsElementVisibleAndEnabled (oEdit) then
+		return oEdit
+	endIf
+
+	; Fallback to SplitButton inside Playlist panel
+	oSplit = oPanel.FindFirst (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_SplitButtonControlTypeId))
+	if oSplit && IsElementVisibleAndEnabled (oSplit) then
+		return oSplit
 	endIf
 
 	return Null ()
+EndFunction
+
+Void Function ReportPlaylistToggleDelayed ()
+	var
+		handle hMain,
+		object oMain,
+		object oPanel,
+		object oFocus,
+		object oTarget
+
+	g_iPlaylistTimer = 0
+	hMain = GetVlcMainWindowHandle ()
+	if !hMain then
+		return
+	endIf
+	oMain = GetUIAElementForHandle (hMain)
+	oPanel = GetPlaylistPanel (oMain)
+
+	if oPanel then
+		g_bAnchoredPlaylist = TRUE
+		SayMessage (OT_STATUS, msgPlaylist)
+		BrailleMessage (msgPlaylist)
+		; If focus stayed stuck on the main window, move it into the Playlist tracks/controls
+		oFocus = GetFocusedUIAElement ()
+		if !oFocus || IsMainWindowElement (oFocus) then
+			oTarget = GetAnchoredPlaylistTarget (oMain)
+			if oTarget then
+				oTarget.SetFocus ()
+				if !IsInsidePlaylistPanel (GetFocusedUIAElement ()) then
+					ClickUIAElement (oTarget, FALSE)
+				endIf
+			endIf
+		endIf
+	else
+		g_bAnchoredPlaylist = FALSE
+		SayMessage (OT_STATUS, msgPlaylistClosed)
+		BrailleMessage (msgPlaylistClosed)
+	endIf
 EndFunction
 
 ; =============================================================================
@@ -2687,6 +2810,38 @@ Script ToggleRecord ()
 	endIf
 EndScript
 
+Void Function ReportNormalSpeedDelayed ()
+	var
+		handle hMain,
+		object oMain,
+		string sSpeed
+
+	g_iSpeedTimer = 0
+	sSpeed = ""
+	hMain = GetVlcMainWindowHandle ()
+	if hMain then
+		oMain = GetUIAElementForHandle (hMain)
+		sSpeed = GetStatusBarSpeed (oMain)
+	endIf
+	if StringIsBlank (sSpeed) then
+		sSpeed = "1.00x"
+	endIf
+	g_sLastSpeed = StringLower (sSpeed)
+	SayFormattedMessage (OT_STATUS, msgNormalSpeed, sSpeed)
+	BrailleMessage (FormatString (msgNormalSpeed, sSpeed))
+EndFunction
+
+Script VlcNormalSpeed ()
+	TypeCurrentScriptKey ()
+	if IsVlcMainPlaybackWindow () then
+		g_sLastSpeed = "1.00x"
+		if g_iSpeedTimer then
+			UnscheduleFunction (g_iSpeedTimer)
+		endIf
+		g_iSpeedTimer = ScheduleFunction ("ReportNormalSpeedDelayed", VLC_DELAY_SHORT)
+	endIf
+EndScript
+
 Script VlcSpeedKey ()
 	TypeCurrentScriptKey ()
 	if IsVlcMainPlaybackWindow () then
@@ -2709,12 +2864,25 @@ EndScript
 
 Script VlcVolumeKey ()
 	TypeCurrentScriptKey ()
-	if g_bReportTimeAndVolume && IsVlcMainPlaybackWindow () then
+	if g_bReportTimeAndVolume && !UserBufferIsActive () && !IsInMenu () && !IsInQtEditableText () && GetVlcMainWindowHandle () then
 		if g_iVolumeTimer then
 			UnscheduleFunction (g_iVolumeTimer)
 		endIf
 		g_iVolumeTimer = ScheduleFunction ("SayVolumeNow", VLC_DELAY_SHORT)
 	endIf
+EndScript
+
+Script TogglePlaylist ()
+	if UserBufferIsActive () || IsInMenu () || IsInQtEditableText () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	TypeCurrentScriptKey ()
+	if g_iPlaylistTimer then
+		UnscheduleFunction (g_iPlaylistTimer)
+	endIf
+	g_iPlaylistTimer = ScheduleFunction ("ReportPlaylistToggleDelayed", VLC_DELAY_STATE)
 EndScript
 
 Script PushToFront ()

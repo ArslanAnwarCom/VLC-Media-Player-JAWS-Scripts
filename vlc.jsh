@@ -6,7 +6,7 @@
 
 Const
 	; Script version / revision announced on JAWSKey+Q
-	VLC_SCRIPT_REVISION = "1.0.6",
+	VLC_SCRIPT_REVISION = "1.0.8",
 
 	; VLC Qt5 window class names and window titles
 	VLC_CLASS_MAIN = "Qt5QWindowIcon",
@@ -95,6 +95,7 @@ Globals
 	int g_iSpeedTimer,
 	int g_iRecordTimer,
 	int g_iMuteTimer,
+	int g_iPlaylistTimer,
 
 	; Qt5 Editable Text virtual caret & selection state
 	int g_iFakeCaret,

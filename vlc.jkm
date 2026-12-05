@@ -40,11 +40,12 @@ Control+DownArrow=VlcVolumeKey
 ; Playback speed keys (fallback in addition to automatic UIA Name event)
 [=VlcSpeedKey
 ]=VlcSpeedKey
-==VlcSpeedKey
+==VlcNormalSpeed
 +=VlcSpeedKey
 -=VlcSpeedKey
 
 ; Layered panels / anchored playlist / stuck menu escape
+Control+L=TogglePlaylist
 Control+Tab=PushToFront
 Escape=LeaveMenu
 

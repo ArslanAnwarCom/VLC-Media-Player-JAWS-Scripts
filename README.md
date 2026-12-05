@@ -15,13 +15,14 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 - **Volume & Mute Feedback:** Announces the new volume percentage when adjusting volume and speaks `Muted` or `Unmuted` when pressing `M` or activating the Mute button.
 - **3-State Loop & Shuffle Announcements:** Pressing `L` announces `Loop all`, `Loop one`, or `No loop`; pressing `R` announces `Shuffle mode` and its checked/unchecked state.
 - **Recording Announcements:** Announces `Recording started` and `Recording stopped` when toggling recording via `Shift+R` or VLC's menu/toolbar, and reports `recording` in status readouts.
-- **Playback Speed Announcements:** Automatically announces speed changes (for example, `Speed: 1.25x`) via UIA property-change events and speed hotkeys (`[`, `]`, `=`, `+`, `-`).
+- **Playback Speed Announcements:** Automatically announces speed changes (for example, `Speed: 1.25x`) via UIA property-change events and speed hotkeys (`[`, `]`, `=`, `+`, `-`), and pressing `=` always announces `Normal speed: 1.00x`.
 - **Window, Dialog & Menu Fixes:**
   - Announces the VLC window title when switching back into VLC.
   - Brings floating VLC panels, dialogs, or the anchored playlist to the front with `Control+Tab`.
   - Recovers focus cleanly with `Escape` if a Qt5 menu item remains stuck.
   - Strips raw HTML/style markup from Qt5 tooltips and descriptions.
 - **Playlist, Media Information & Qt5 Controls:**
+  - Toggling the anchored playlist with `Control+L` announces `Playlist opened` / `Playlist closed` and switches cleanly to native playlist navigation (`Tab`/`Shift+Tab` move through the playlist controls and list instead of main playback controls).
   - Scrolls and selects playlist items cleanly with `Up`/`Down Arrow`.
   - Prevents `Tab`/`Shift+Tab` from getting trapped at the end of multiline fields in the Media Information dialog and reads preceding labels for unnamed fields.
   - Announces spin button values on focus and value change.
@@ -42,7 +43,9 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 | `L` | Cycle Loop mode (`Loop all` / `Loop one` / `No loop`) |
 | `R` | Toggle Shuffle / Random mode (`checked` / `unchecked`) |
 | `Shift+R` | Toggle Recording (`Recording started` / `Recording stopped`) |
-| `[` / `]` / `=` / `+` / `-` | Change playback speed and announce the new speed |
+| `[` / `]` / `+` / `-` | Change playback speed and announce the new speed |
+| `=` | Reset playback speed to normal and announce `Normal speed: 1.00x` |
+| `Control+L` | Toggle the anchored Playlist view (`Playlist opened` / `Playlist closed`) and enable native playlist navigation |
 | `Control+Tab` | Bring layered VLC dialogs/panels or the anchored playlist to the front |
 | `Escape` | Leave a stuck Qt5 menu and return focus |
 | `JAWSKey+Shift+V` | Toggle elapsed time and volume announcements on or off |
@@ -53,7 +56,7 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 ## Installation
 
 ### Option 1: Graphical Installer (Recommended)
-1. Download and run `VLC_JAWS_Scripts_Installer.exe` from the [Releases](https://github.com/ArslanAnwarCom/VLC-Media-Player-JAWS-Scripts/releases) page.
+1. Download and run `VLC_JAWS_Scripts_v*_Installer.exe` from the [Releases](https://github.com/ArslanAnwarCom/VLC-Media-Player-JAWS-Scripts/releases) page.
 2. If previous VLC JAWS scripts are already installed, Setup will ask whether to uninstall them first. Choose **Yes** to remove the previous scripts and proceed to the installation wizard (choosing **No** cancels installation).
 3. Click **Next** on the Welcome screen.
 4. All compatible installed JAWS versions are detected and pre-selected; use `Up`/`Down Arrow` and `Spacebar` to adjust selections if needed, then press **Install** (`Alt+I`).

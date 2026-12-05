@@ -13,6 +13,10 @@ VLC Media Player (revision %1)
 Playlist
 @@
 
+@msgPlaylistClosed
+Playlist closed
+@@
+
 @msgEmpty
 Empty
 @@
@@ -119,6 +123,10 @@ recording
 
 @msgSpeed
 Speed: %1
+@@
+
+@msgNormalSpeed
+Normal speed: %1
 @@
 
 @msgVerbosityOn

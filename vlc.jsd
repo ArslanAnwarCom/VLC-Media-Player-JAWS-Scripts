@@ -38,6 +38,10 @@
 :Synopsis Changes VLC playback speed and announces the new speed.
 :Description Sends the playback speed keystroke to VLC and checks the status bar to announce the new speed (in addition to automatic UIA Name change notifications).
 
+:script VlcNormalSpeed
+:Synopsis Resets VLC playback speed to normal (=) and announces Normal speed with its value.
+:Description Sends the = shortcut to VLC and announces Normal speed: 1.00x.
+
 :script VlcSeekBackOrForward
 :Synopsis Seeks backward or forward and announces elapsed time.
 :Description Sends the VLC seek shortcut and announces the updated elapsed time when verbosity is enabled.
@@ -49,6 +53,10 @@
 :script PushToFront
 :Synopsis Brings layered dialogs, panels, or the anchored playlist to the front.
 :Description Focuses any visible VLC floating dialog or panel that JAWS did not focus automatically, or moves focus into the anchored playlist search box or split button.
+
+:script TogglePlaylist
+:Synopsis Toggles VLC Playlist view (Control+L) and announces Playlist opened or closed.
+:Description Sends Control+L to VLC, announces whether the Playlist opened or closed, and ensures keyboard focus enters the Playlist controls when opened.
 
 :script LeaveMenu
 :Synopsis Escapes a stuck VLC menu and restores focus.
