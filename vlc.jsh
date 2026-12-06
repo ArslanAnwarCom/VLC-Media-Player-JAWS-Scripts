@@ -77,6 +77,9 @@ Globals
 	object g_oUIA,
 	object g_oUIAEvents,
 	handle g_hEventMainWnd,
+	collection g_colPlaybackCache,
+	handle g_hPlaybackCacheWnd,
+	int g_iPlaybackCacheTick,
 
 	; Playback control navigation & state tracking
 	int g_iTpItemIndex,
