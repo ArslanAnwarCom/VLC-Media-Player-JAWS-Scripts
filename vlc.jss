@@ -488,14 +488,16 @@ Int Function IsMainWindowElement (object oElem)
 	if oElem.ClassName != VLC_CLASS_MAIN then
 		return FALSE
 	endIf
-	; Fast path: main VLC window title always contains "VLC media player"
-	sName = StringLower (oElem.Name)
-	if StringContains (sName, "vlc media player") then
-		return TRUE
-	endIf
-	; Fallback: check for direct MenuBar child (ignores dialogs like Preferences/Media Info)
+	; In VLC 3.x UIA, child 0 is TitleBar and child 1 is the application MenuBar.
+	; Searching TreeScope_Children finds only the main window's direct MenuBar
+	; (ignoring dialogs like Preferences or Media Info, which have no MenuBar).
 	oMenuBar = oElem.FindFirst (TreeScope_Children, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_MenuBarControlTypeId))
 	if oMenuBar then
+		return TRUE
+	endIf
+	; Fallback for Minimal Interface / Fullscreen mode where MenuBar may be hidden
+	sName = StringLower (oElem.Name)
+	if StringContains (sName, "vlc media player") then
 		return TRUE
 	endIf
 	return FALSE
@@ -509,9 +511,6 @@ Handle Function GetVlcMainWindowHandle ()
 
 	hFg = GetForegroundWindow ()
 	if hFg && GetWindowClass (hFg) == VLC_CLASS_MAIN then
-		if StringContains (StringLower (GetWindowName (hFg)), "vlc media player") then
-			return hFg
-		endIf
 		oEl = GetUIAElementForHandle (hFg)
 		if IsMainWindowElement (oEl) then
 			return hFg
@@ -670,6 +669,11 @@ Object Function GetPlaylistPanel (object oMain)
 		return Null ()
 	endIf
 
+	; Fast-path: when anchored playlist is closed, child 0 has no children
+	if !GetNthChildElement (oPane, 0) then
+		return Null ()
+	endIf
+
 	oTree = oPane.FindFirst (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_TreeControlTypeId))
 	if oTree && IsElementVisibleAndEnabled (oTree) then
 		return oPane
@@ -779,7 +783,7 @@ Int Function IsVlcMainPlaybackWindow ()
 		int iType,
 		int iRole
 
-	if UserBufferIsActive () || IsInMenu () || g_bAnchoredPlaylist then
+	if UserBufferIsActive () || IsInMenu () then
 		return FALSE
 	endIf
 
@@ -788,12 +792,20 @@ Int Function IsVlcMainPlaybackWindow ()
 		return FALSE
 	endIf
 
-	; Fast path: skip UIA MenuBar lookup when foreground window title identifies VLC main window
-	if !StringContains (StringLower (GetWindowName (hFg)), "vlc media player") then
+	; Fast-path: reuse validated main window handle to avoid repeating MenuBar UIA lookup
+	if hFg != g_hMainWndCache then
 		oMain = GetUIAElementForHandle (hFg)
 		if !IsMainWindowElement (oMain) then
 			return FALSE
 		endIf
+		g_hMainWndCache = hFg
+		g_bAnchoredPlaylist = IsAnchoredPlaylistVisible (oMain)
+	endIf
+
+	; When VLC's anchored Playlist view (Ctrl+L) is open inside the main window,
+	; let Tab/Shift+Tab/Arrows/Enter navigate the Playlist controls natively.
+	if g_bAnchoredPlaylist then
+		return FALSE
 	endIf
 
 	oFocus = GetFocusedUIAElement ()
@@ -802,6 +814,8 @@ Int Function IsVlcMainPlaybackWindow ()
 	endIf
 
 	iType = oFocus.ControlType
+	iRole = GetLegacyRole (oFocus)
+
 	if iType == UIA_EditControlTypeId
 	|| iType == UIA_ListControlTypeId
 	|| iType == UIA_ListItemControlTypeId
@@ -815,12 +829,8 @@ Int Function IsVlcMainPlaybackWindow ()
 	|| iType == UIA_SpinnerControlTypeId
 	|| iType == UIA_TabItemControlTypeId
 	|| iType == UIA_MenuItemControlTypeId
-	|| iType == UIA_MenuControlTypeId then
-		return FALSE
-	endIf
-
-	iRole = GetLegacyRole (oFocus)
-	if iRole == VLC_MSAA_ROLE_LISTITEM
+	|| iType == UIA_MenuControlTypeId
+	|| iRole == VLC_MSAA_ROLE_LISTITEM
 	|| iRole == VLC_MSAA_ROLE_SPINBUTTON then
 		return FALSE
 	endIf
@@ -965,9 +975,6 @@ Void Function AutoStartEvent ()
 	g_sLastEditIdentity = ""
 	g_sTypeBuffer = ""
 	g_hEventMainWnd = Null ()
-	g_colPlaybackCache = new collection
-	g_hPlaybackCacheWnd = Null ()
-	g_iPlaybackCacheTick = 0
 
 	g_bReportTimeAndVolume = IniReadInteger (VLC_CONFIG_SECTION, VLC_KEY_REPORT_TIME_VOL, TRUE, VLC_CONFIG_FILE)
 
@@ -979,15 +986,8 @@ EndFunction
 Void Function AutoFinishEvent ()
 	CancelAllVlcTimers ()
 	DetachVlcUIAEvents ()
-	g_iPlaybackCacheTick = 0
-	g_hPlaybackCacheWnd = Null ()
 	g_oUIA = Null ()
 	AutoFinishEvent ()
-EndFunction
-
-Void Function InvalidatePlaybackCache ()
-	g_iPlaybackCacheTick = 0
-	g_hPlaybackCacheWnd = Null ()
 EndFunction
 
 ; =============================================================================
@@ -1059,17 +1059,23 @@ Object Function GetControlsToolbar (object oMain)
 	endIf
 
 	oBtnCond = FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_ButtonControlTypeId)
-	; Scan from the bottom up (skipping child 0 when multiple children exist, since child 0 is video/playlist)
+	; Scan from the bottom up: child 0 is always the video/playlist pane; the playback controls
+	; bar is the bottom container holding the playback Buttons.
 	i = oChildren.Count - 1
-	while i >= 0
+	while i >= 1
 		oChild = oChildren (i)
-		if (i > 0 || oChildren.Count == 1) && oChild.FindFirst (TreeScope_Descendants, oBtnCond) then
+		if oChild.FindFirst (TreeScope_Descendants, oBtnCond) then
 			return oChild
 		endIf
 		i = i - 1
 	endWhile
 
 	return Null ()
+EndFunction
+
+Void Function InvalidateControlsCache ()
+	g_hControlsCacheWnd = Null ()
+	g_iControlsCacheTick = 0
 EndFunction
 
 Void Function AppendInteractiveChildren (object oContainer, collection colControls, int bRecursive)
@@ -1107,27 +1113,13 @@ EndFunction
 
 Collection Function GetPlaybackControls (object oMain)
 	var
-		handle hFg,
-		int iNow,
 		collection colControls,
 		object oToolPane
 
+	colControls = new collection
 	if !oMain then
-		colControls = new collection
 		return colControls
 	endIf
-
-	hFg = GetForegroundWindow ()
-	iNow = GetTickCount ()
-	if g_iPlaybackCacheTick > 0
-	&& hFg == g_hPlaybackCacheWnd
-	&& (iNow - g_iPlaybackCacheTick) >= 0
-	&& (iNow - g_iPlaybackCacheTick) < 2000
-	&& CollectionItemCount (g_colPlaybackCache) > 0 then
-		return g_colPlaybackCache
-	endIf
-
-	colControls = new collection
 
 	; Collect all visible, enabled interactive controls from VLC's playback toolbar
 	; (Mute image button, Volume slider, Play/Pause, Previous, Stop, Next, Fullscreen,
@@ -1138,10 +1130,24 @@ Collection Function GetPlaybackControls (object oMain)
 		AppendInteractiveChildren (oToolPane, colControls, TRUE)
 	endIf
 
-	g_colPlaybackCache = colControls
-	g_hPlaybackCacheWnd = hFg
-	g_iPlaybackCacheTick = iNow
 	return colControls
+EndFunction
+
+Collection Function GetCachedPlaybackControls (handle hMain, object oMain)
+	var
+		int iNow
+
+	iNow = GetTickCount ()
+	if g_colCachedControls && g_hControlsCacheWnd == hMain
+	&& g_iControlsCacheTick > 0 && (iNow - g_iControlsCacheTick) >= 0
+	&& (iNow - g_iControlsCacheTick) < 2000 then
+		return g_colCachedControls
+	endIf
+
+	g_colCachedControls = GetPlaybackControls (oMain)
+	g_hControlsCacheWnd = hMain
+	g_iControlsCacheTick = iNow
+	return g_colCachedControls
 EndFunction
 
 String Function GetSpokenControlText (object oCtrl)
@@ -1229,7 +1235,7 @@ Void Function MoveToPlaybackItem (int iTargetIndex)
 		return
 	endIf
 	oMain = GetUIAElementForHandle (hMain)
-	colControls = GetPlaybackControls (oMain)
+	colControls = GetCachedPlaybackControls (hMain, oMain)
 	iCount = CollectionItemCount (colControls)
 
 	if iCount == 0 then
@@ -1584,7 +1590,7 @@ Int Function IsModeButtonChecked (object oMain, int iModeType)
 	; iModeType: VLC_CHECK_SHUFFLE (1) = Shuffle/Random, VLC_CHECK_REPEAT (2) = Repeat/Loop
 	var
 		object oToolPane,
-		object oChecks,
+		object oCheckBoxes,
 		object oCtrl,
 		string sInfo,
 		int i,
@@ -1599,12 +1605,12 @@ Int Function IsModeButtonChecked (object oMain, int iModeType)
 		return FALSE
 	endIf
 
-	; Fast path: query only CheckBox controls in the playback toolbar (usually just 2-3 items)
-	oChecks = oToolPane.FindAll (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_CheckBoxControlTypeId))
-	if oChecks then
+	; Fast targeted query: only CheckBox elements in the toolbar (2-4 controls total)
+	oCheckBoxes = oToolPane.FindAll (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_CheckBoxControlTypeId))
+	if oCheckBoxes && oCheckBoxes.Count > 0 then
 		i = 0
-		while i < oChecks.Count
-			oCtrl = oChecks (i)
+		while i < oCheckBoxes.Count
+			oCtrl = oCheckBoxes (i)
 			sInfo = StringLower (oCtrl.Name + " " + GetElementDescription (oCtrl))
 			if iModeType == VLC_CHECK_SHUFFLE then
 				if StringContains (sInfo, "random") || StringContains (sInfo, "shuffle") then
@@ -1617,9 +1623,11 @@ Int Function IsModeButtonChecked (object oMain, int iModeType)
 			endIf
 			i = i + 1
 		endWhile
-		if oChecks.Count >= iModeType then
-			iIdx = oChecks.Count - iModeType
-			return IsElementCheckedOrPressed (oChecks (iIdx))
+
+		; Fallback: last 2 checkboxes (Repeat, Shuffle)
+		if oCheckBoxes.Count >= iModeType then
+			iIdx = oCheckBoxes.Count - iModeType
+			return IsElementCheckedOrPressed (oCheckBoxes (iIdx))
 		endIf
 	endIf
 
@@ -1656,40 +1664,22 @@ EndFunction
 Object Function GetMuteButton (object oMain)
 	var
 		object oToolPane,
-		object oImg,
-		collection colControls,
-		int i,
-		int iCount,
-		object oCtrl,
-		string sInfo
+		object oImg
 
 	if !oMain then
 		return Null ()
 	endIf
 
-	; Fast path: in VLC 3.x UIA, Mute is the Image button inside the playback toolbar
 	oToolPane = GetControlsToolbar (oMain)
-	if oToolPane then
-		oImg = oToolPane.FindFirst (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_ImageControlTypeId))
-		if oImg then
-			sInfo = StringLower (oImg.Name + " " + GetElementDescription (oImg))
-			if StringContains (sInfo, "mute") then
-				return oImg
-			endIf
-		endIf
+	if !oToolPane then
+		return Null ()
 	endIf
 
-	colControls = GetPlaybackControls (oMain)
-	iCount = CollectionItemCount (colControls)
-	i = 0
-	while i < iCount
-		oCtrl = colControls [IntToString (i)]
-		sInfo = StringLower (oCtrl.Name + " " + GetElementDescription (oCtrl))
-		if StringContains (sInfo, "mute") then
-			return oCtrl
-		endIf
-		i = i + 1
-	endWhile
+	; Fast targeted query: Mute/Unmute is the Image element in VLC's playback toolbar
+	oImg = oToolPane.FindFirst (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_ImageControlTypeId))
+	if oImg then
+		return oImg
+	endIf
 
 	return Null ()
 EndFunction
@@ -1896,6 +1886,7 @@ Void Function CheckFullscreenAfterToggle ()
 		int bNowFs
 
 	g_iFullscreenTimer = 0
+	InvalidateControlsCache ()
 	bNowFs = IsVlcFullscreen ()
 	g_bIsFullscreen = bNowFs
 	if !g_bFullscreenBefore && bNowFs then
@@ -1915,6 +1906,7 @@ Void Function CheckFullscreenAfterEscape ()
 		int bNowFs
 
 	g_iFullscreenTimer = 0
+	InvalidateControlsCache ()
 	bNowFs = IsVlcFullscreen ()
 	if !bNowFs then
 		g_bIsFullscreen = FALSE
@@ -2466,6 +2458,13 @@ Void Function FocusChangedEventEx (handle hwndFocus, int nObject, int nChild, ha
 
 	; Keep UIA listeners attached to the active VLC main window
 	AttachVlcUIAEvents ()
+	InvalidateControlsCache ()
+	hMain = GetVlcMainWindowHandle ()
+	if hMain then
+		g_hMainWndCache = hMain
+		oMain = GetUIAElementForHandle (hMain)
+		g_bAnchoredPlaylist = IsAnchoredPlaylistVisible (oMain)
+	endIf
 
 	oFocus = GetFocusedUIAElement ()
 	if oFocus then
@@ -2503,8 +2502,6 @@ Void Function FocusChangedEventEx (handle hwndFocus, int nObject, int nChild, ha
 
 		; 3) Main window focused -> announce window title instead of current playback control
 		if IsMainWindowElement (oFocus) then
-			InvalidatePlaybackCache ()
-			g_bAnchoredPlaylist = IsAnchoredPlaylistVisible (oFocus)
 			sName = TrimString (oFocus.Name)
 			if StringIsBlank (sName) then
 				sName = TrimString (GetWindowName (hwndFocus))
@@ -2787,7 +2784,7 @@ Script ActivatePlaybackControl ()
 		return
 	endIf
 	oMain = GetUIAElementForHandle (hMain)
-	colControls = GetPlaybackControls (oMain)
+	colControls = GetCachedPlaybackControls (hMain, oMain)
 	iCount = CollectionItemCount (colControls)
 
 	if iCount == 0 || g_iTpItemIndex < 0 || g_iTpItemIndex >= iCount then
@@ -2870,6 +2867,7 @@ Script ControlPaneToForeground ()
 	endIf
 	hMain = GetVlcMainWindowHandle ()
 	if hMain then
+		InvalidateControlsCache ()
 		SetFocus (hMain)
 		MoveToPlaybackItem (g_iTpItemIndex)
 		Beep ()
@@ -2931,45 +2929,56 @@ Script ReadStatusBar ()
 		sMsg = sMsg + "; " + msgPlaying
 	endIf
 
-	; Collect checked checkboxes / toggle modes from playback controls
-	colControls = GetPlaybackControls (oMain)
-	iCount = CollectionItemCount (colControls)
+	; Collect checked checkboxes directly from the playback toolbar (fast targeted query)
 	sCheckedList = ""
-	i = 0
-	while i < iCount
-		oCtrl = colControls [IntToString (i)]
-		if (oCtrl.ControlType == UIA_CheckBoxControlTypeId || GetLegacyRole (oCtrl) == VLC_MSAA_ROLE_CHECKBUTTON)
-		&& IsElementChecked (oCtrl) then
-			sItemDesc = GetElementDescription (oCtrl)
-			if StringIsBlank (sItemDesc) then
-				sItemDesc = StripHtmlTags (oCtrl.Name)
-			endIf
-			if !StringIsBlank (sItemDesc) then
-				if StringLower (CleanMenuItemName (sItemDesc)) == StringLower (msgRecordKeyword)
-				|| StringLower (CleanMenuItemName (sItemDesc)) == "record" then
-					g_bIsRecording = TRUE
-				else
-					if !StringIsBlank (sCheckedList) then
-						sCheckedList = sCheckedList + ", "
+	oCtrl = GetControlsToolbar (oMain)
+	if oCtrl then
+		oMain = oCtrl
+		colControls = new collection
+		; Reuse oCtrl as toolbar; query only CheckBox descendants (2-4 elements)
+		oCtrl = oMain.FindAll (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_CheckBoxControlTypeId))
+		if oCtrl then
+			iCount = oCtrl.Count
+			i = 0
+			while i < iCount
+				if IsElementChecked (oCtrl (i)) then
+					sItemDesc = GetElementDescription (oCtrl (i))
+					if StringIsBlank (sItemDesc) then
+						sItemDesc = StripHtmlTags (oCtrl (i).Name)
 					endIf
-					if (StringContains (StringLower (sItemDesc), "loop") || StringContains (StringLower (sItemDesc), "repeat"))
-					&& (g_iLoopMode == VLC_LOOP_ALL || g_iLoopMode == VLC_LOOP_ONE) then
-						sCheckedList = sCheckedList + GetLoopModeLabel (g_iLoopMode)
-					else
-						sCheckedList = sCheckedList + sItemDesc + " " + msgChecked
+					if !StringIsBlank (sItemDesc) then
+						if StringLower (CleanMenuItemName (sItemDesc)) == StringLower (msgRecordKeyword)
+						|| StringLower (CleanMenuItemName (sItemDesc)) == "record" then
+							g_bIsRecording = TRUE
+						else
+							if !StringIsBlank (sCheckedList) then
+								sCheckedList = sCheckedList + ", "
+							endIf
+							if (StringContains (StringLower (sItemDesc), "loop") || StringContains (StringLower (sItemDesc), "repeat"))
+							&& (g_iLoopMode == VLC_LOOP_ALL || g_iLoopMode == VLC_LOOP_ONE) then
+								sCheckedList = sCheckedList + GetLoopModeLabel (g_iLoopMode)
+							else
+								sCheckedList = sCheckedList + sItemDesc + " " + msgChecked
+							endIf
+						endIf
 					endIf
 				endIf
+				i = i + 1
+			endWhile
+		endIf
+		if !g_bIsMuted then
+			oCtrl = oMain.FindFirst (TreeScope_Descendants, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_ImageControlTypeId))
+			if IsMuteControlUnmuteDesc (oCtrl) then
+				g_bIsMuted = TRUE
 			endIf
 		endIf
-		i = i + 1
-	endWhile
+	endIf
 
 	if g_bIsRecording then
 		sMsg = sMsg + "; " + msgRecording
 	endIf
 
-	if g_bIsMuted || IsMuteControlUnmuteDesc (GetMuteButton (oMain)) then
-		g_bIsMuted = TRUE
+	if g_bIsMuted then
 		sMsg = sMsg + "; " + msgMuted
 	endIf
 
@@ -3139,7 +3148,6 @@ Script ToggleFullscreen ()
 	endIf
 
 	g_bFullscreenBefore = bWasFs
-	InvalidatePlaybackCache ()
 	TypeCurrentScriptKey ()
 	if g_iFullscreenTimer then
 		UnscheduleFunction (g_iFullscreenTimer)
@@ -3235,7 +3243,6 @@ Script TogglePlaylist ()
 	endIf
 
 	TypeCurrentScriptKey ()
-	InvalidatePlaybackCache ()
 	if g_iPlaylistTimer then
 		UnscheduleFunction (g_iPlaylistTimer)
 	endIf
