@@ -510,6 +510,9 @@ Handle Function GetVlcMainWindowHandle ()
 		object oEl
 
 	hFg = GetForegroundWindow ()
+	if hFg && hFg == g_hMainWndCache then
+		return hFg
+	endIf
 	if hFg && GetWindowClass (hFg) == VLC_CLASS_MAIN then
 		oEl = GetUIAElementForHandle (hFg)
 		if IsMainWindowElement (oEl) then
@@ -619,6 +622,9 @@ Object Function GetVlcCentralPane (object oMain)
 	var
 		object oChildren,
 		object oChild,
+		object oFallback,
+		object oBtnCond,
+		object oSliderCond,
 		int i,
 		int iType
 
@@ -631,19 +637,32 @@ Object Function GetVlcCentralPane (object oMain)
 		return Null ()
 	endIf
 
-	i = 0
-	while i < oChildren.Count
+	oBtnCond = FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_ButtonControlTypeId)
+	oSliderCond = FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_SliderControlTypeId)
+	oFallback = Null ()
+
+	; When a video is playing in VLC 3.x, UIA exposes the video output window as a sibling
+	; child of oMain alongside the Qt5 central pane. Skip TitleBar/MenuBar/StatusBar and
+	; pick the child that actually contains playback controls (Buttons or Seek/Volume Slider).
+	i = oChildren.Count - 1
+	while i >= 0
 		oChild = oChildren (i)
 		iType = oChild.ControlType
 		if iType != UIA_TitleBarControlTypeId
 		&& iType != UIA_MenuBarControlTypeId
 		&& !IsStatusBarElement (oChild) then
-			return oChild
+			if !oFallback then
+				oFallback = oChild
+			endIf
+			if oChild.FindFirst (TreeScope_Descendants, oBtnCond)
+			|| oChild.FindFirst (TreeScope_Descendants, oSliderCond) then
+				return oChild
+			endIf
 		endIf
-		i = i + 1
+		i = i - 1
 	endWhile
 
-	return Null ()
+	return oFallback
 EndFunction
 
 Object Function GetPlaylistPanel (object oMain)
@@ -1042,7 +1061,9 @@ Object Function GetControlsToolbar (object oMain)
 		object oChildren,
 		object oChild,
 		object oBtnCond,
-		int i
+		object oSliderCond,
+		int i,
+		int iMinIdx
 
 	if !oMain || !EnsureUIA () then
 		return Null ()
@@ -1059,16 +1080,42 @@ Object Function GetControlsToolbar (object oMain)
 	endIf
 
 	oBtnCond = FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_ButtonControlTypeId)
-	; Scan from the bottom up: child 0 is always the video/playlist pane; the playback controls
-	; bar is the bottom container holding the playback Buttons.
+	oSliderCond = FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_SliderControlTypeId)
+
+	; When anchored playlist is open, child 0 is the playlist pane so skip it;
+	; otherwise allow scanning all children from the bottom up in case video playback
+	; changes the child count inside oCentral.
+	if g_bAnchoredPlaylist && oChildren.Count >= 2 then
+		iMinIdx = 1
+	else
+		iMinIdx = 0
+	endIf
+
+	; Prefer the bottom container holding both playback Buttons and the Volume Slider
 	i = oChildren.Count - 1
-	while i >= 1
+	while i >= iMinIdx
+		oChild = oChildren (i)
+		if oChild.FindFirst (TreeScope_Descendants, oBtnCond)
+		&& oChild.FindFirst (TreeScope_Descendants, oSliderCond) then
+			return oChild
+		endIf
+		i = i - 1
+	endWhile
+
+	; Fallback: any bottom container holding playback Buttons
+	i = oChildren.Count - 1
+	while i >= iMinIdx
 		oChild = oChildren (i)
 		if oChild.FindFirst (TreeScope_Descendants, oBtnCond) then
 			return oChild
 		endIf
 		i = i - 1
 	endWhile
+
+	; Final safety net (e.g. if video playback flattens toolbar children directly under oCentral)
+	if !g_bAnchoredPlaylist && oCentral.FindFirst (TreeScope_Descendants, oBtnCond) then
+		return oCentral
+	endIf
 
 	return Null ()
 EndFunction
@@ -1135,18 +1182,27 @@ EndFunction
 
 Collection Function GetCachedPlaybackControls (handle hMain, object oMain)
 	var
-		int iNow
+		int iNow,
+		object oFirst
 
 	iNow = GetTickCount ()
-	if g_colCachedControls && g_hControlsCacheWnd == hMain
+	if g_colCachedControls && CollectionItemCount (g_colCachedControls) > 0
+	&& g_hControlsCacheWnd == hMain
 	&& g_iControlsCacheTick > 0 && (iNow - g_iControlsCacheTick) >= 0
 	&& (iNow - g_iControlsCacheTick) < 2000 then
-		return g_colCachedControls
+		oFirst = g_colCachedControls ["0"]
+		if oFirst && IsElementVisibleAndEnabled (oFirst) then
+			return g_colCachedControls
+		endIf
 	endIf
 
 	g_colCachedControls = GetPlaybackControls (oMain)
-	g_hControlsCacheWnd = hMain
-	g_iControlsCacheTick = iNow
+	if CollectionItemCount (g_colCachedControls) > 0 then
+		g_hControlsCacheWnd = hMain
+		g_iControlsCacheTick = iNow
+	else
+		InvalidateControlsCache ()
+	endIf
 	return g_colCachedControls
 EndFunction
 
@@ -1586,7 +1642,8 @@ String Function GetStatusBarSpeed (object oMain)
 	return ""
 EndFunction
 
-Int Function IsModeButtonChecked (object oMain, int iModeType)
+Int Function GetModeButtonCheckState (object oMain, int iModeType)
+	; Returns: 1 = checked, 0 = unchecked, -1 = control not found (e.g. hidden in fullscreen)
 	; iModeType: VLC_CHECK_SHUFFLE (1) = Shuffle/Random, VLC_CHECK_REPEAT (2) = Repeat/Loop
 	var
 		object oToolPane,
@@ -1597,12 +1654,12 @@ Int Function IsModeButtonChecked (object oMain, int iModeType)
 		int iIdx
 
 	if !oMain || !EnsureUIA () then
-		return FALSE
+		return -1
 	endIf
 
 	oToolPane = GetControlsToolbar (oMain)
 	if !oToolPane then
-		return FALSE
+		return -1
 	endIf
 
 	; Fast targeted query: only CheckBox elements in the toolbar (2-4 controls total)
@@ -1614,11 +1671,17 @@ Int Function IsModeButtonChecked (object oMain, int iModeType)
 			sInfo = StringLower (oCtrl.Name + " " + GetElementDescription (oCtrl))
 			if iModeType == VLC_CHECK_SHUFFLE then
 				if StringContains (sInfo, "random") || StringContains (sInfo, "shuffle") then
-					return IsElementCheckedOrPressed (oCtrl)
+					if IsElementCheckedOrPressed (oCtrl) then
+						return 1
+					endIf
+					return 0
 				endIf
 			elif iModeType == VLC_CHECK_REPEAT then
 				if StringContains (sInfo, "loop") || StringContains (sInfo, "repeat") then
-					return IsElementCheckedOrPressed (oCtrl)
+					if IsElementCheckedOrPressed (oCtrl) then
+						return 1
+					endIf
+					return 0
 				endIf
 			endIf
 			i = i + 1
@@ -1627,11 +1690,18 @@ Int Function IsModeButtonChecked (object oMain, int iModeType)
 		; Fallback: last 2 checkboxes (Repeat, Shuffle)
 		if oCheckBoxes.Count >= iModeType then
 			iIdx = oCheckBoxes.Count - iModeType
-			return IsElementCheckedOrPressed (oCheckBoxes (iIdx))
+			if IsElementCheckedOrPressed (oCheckBoxes (iIdx)) then
+				return 1
+			endIf
+			return 0
 		endIf
 	endIf
 
-	return FALSE
+	return -1
+EndFunction
+
+Int Function IsModeButtonChecked (object oMain, int iModeType)
+	return (GetModeButtonCheckState (oMain, iModeType) == 1)
 EndFunction
 
 Void Function SayElapsedTimeNow ()
@@ -2994,10 +3064,11 @@ Script ToggleRepeat ()
 	var
 		handle hMain,
 		object oMain,
+		int iCheckState,
 		int bHasBefore,
 		int bBeforeChecked
 
-	if !IsVlcMainPlaybackWindow () then
+	if !IsVlcFullscreen () && !IsVlcMainPlaybackWindow () then
 		TypeCurrentScriptKey ()
 		return
 	endIf
@@ -3007,8 +3078,11 @@ Script ToggleRepeat ()
 	hMain = GetVlcMainWindowHandle ()
 	if hMain then
 		oMain = GetUIAElementForHandle (hMain)
-		bBeforeChecked = IsModeButtonChecked (oMain, VLC_CHECK_REPEAT)
-		bHasBefore = TRUE
+		iCheckState = GetModeButtonCheckState (oMain, VLC_CHECK_REPEAT)
+		if iCheckState >= 0 then
+			bBeforeChecked = (iCheckState == 1)
+			bHasBefore = TRUE
+		endIf
 	endIf
 
 	TypeCurrentScriptKey ()
@@ -3021,11 +3095,11 @@ Script ToggleShuffle ()
 		object oMain,
 		int iNow,
 		int bRapid,
-		int bBefore,
+		int iCheckState,
 		int bNextState,
 		string sMsg
 
-	if !IsVlcMainPlaybackWindow () then
+	if !IsVlcFullscreen () && !IsVlcMainPlaybackWindow () then
 		TypeCurrentScriptKey ()
 		return
 	endIf
@@ -3035,8 +3109,12 @@ Script ToggleShuffle ()
 	hMain = GetVlcMainWindowHandle ()
 	if hMain && !bRapid then
 		oMain = GetUIAElementForHandle (hMain)
-		bBefore = IsModeButtonChecked (oMain, VLC_CHECK_SHUFFLE)
-		bNextState = !bBefore
+		iCheckState = GetModeButtonCheckState (oMain, VLC_CHECK_SHUFFLE)
+		if iCheckState >= 0 then
+			bNextState = (iCheckState == 0)
+		else
+			bNextState = !g_bLastShuffleState
+		endIf
 	else
 		bNextState = !g_bLastShuffleState
 	endIf
@@ -3061,7 +3139,7 @@ Script ToggleMute ()
 		int bHasCtrl,
 		int bWasUnmute
 
-	if !IsVlcMainPlaybackWindow () then
+	if !IsVlcFullscreen () && !IsVlcMainPlaybackWindow () then
 		TypeCurrentScriptKey ()
 		return
 	endIf
