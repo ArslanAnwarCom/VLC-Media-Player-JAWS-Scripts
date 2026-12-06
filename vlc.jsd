@@ -34,6 +34,14 @@
 :Synopsis Toggles VLC recording and announces the state change.
 :Description Sends Shift+R to VLC and announces Recording started or Recording stopped. Recording state changes triggered via menus or toolbar buttons are also announced automatically.
 
+:script StopPlayback
+:Synopsis Stops VLC playback (S) and announces Stopped or Already stopped.
+:Description Sends S to VLC in playback view and announces Stopped when stopping active or paused playback, or Already stopped when nothing is playing.
+
+:script ToggleFullscreen
+:Synopsis Toggles VLC full screen mode (F or F11) and announces the result.
+:Description Sends F or F11 to VLC and announces Full Screen is shown, Exited full screen, or Full screen not available when no video is playing.
+
 :script VlcSpeedKey
 :Synopsis Changes VLC playback speed and announces the new speed.
 :Description Sends the playback speed keystroke to VLC and checks the status bar to announce the new speed (in addition to automatic UIA Name change notifications).

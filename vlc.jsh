@@ -6,7 +6,10 @@
 
 Const
 	; Script version / revision announced on JAWSKey+Q
-	VLC_SCRIPT_REVISION = "1.0.8",
+	VLC_SCRIPT_REVISION = "1.0.9",
+
+	; Win32 WS_CAPTION style bitmask for fullscreen window detection
+	VLC_WS_CAPTION = 0x00C00000,
 
 	; VLC Qt5 window class names and window titles
 	VLC_CLASS_MAIN = "Qt5QWindowIcon",
@@ -79,10 +82,17 @@ Globals
 	int g_iTpItemIndex,
 	int g_bAnchoredPlaylist,
 	int g_bIsRecording,
+	int g_bIsFullscreen,
+	int g_bFullscreenBefore,
+	int g_bFullscreenFromKeyF,
 	int g_iLoopMode,
 	int g_bRepeatCheckedBefore,
+	int g_iLastLoopTick,
+	int g_bLastShuffleState,
+	int g_iLastShuffleTick,
 	int g_bIsMuted,
 	int g_bMuteDescWasUnmute,
+	int g_iLastMuteTick,
 	string g_sLastSpeed,
 	int g_bReportTimeAndVolume,
 	string g_sLastSpinValue,
@@ -96,6 +106,7 @@ Globals
 	int g_iRecordTimer,
 	int g_iMuteTimer,
 	int g_iPlaylistTimer,
+	int g_iFullscreenTimer,
 
 	; Qt5 Editable Text virtual caret & selection state
 	int g_iFakeCaret,

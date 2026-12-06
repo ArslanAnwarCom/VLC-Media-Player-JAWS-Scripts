@@ -13,10 +13,13 @@ JAWSKey+F5=ControlPaneToForeground
 i=ReadStatusBar
 JAWSKey+PageDown=ReadStatusBar
 
-; Repeat, Shuffle, Mute, and Recording
+; Repeat, Shuffle, Mute, Stop, Full Screen, and Recording
 l=ToggleRepeat
 r=ToggleShuffle
 m=ToggleMute
+s=StopPlayback
+f=ToggleFullscreen
+F11=ToggleFullscreen
 Shift+R=ToggleRecord
 
 ; Seeking & Qt editable text horizontal navigation

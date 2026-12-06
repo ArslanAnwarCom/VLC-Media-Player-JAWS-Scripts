@@ -65,6 +65,30 @@ Record
 There are no controls available
 @@
 
+@msgNoControlsExitFullScreen
+No controls, exit full screen first
+@@
+
+@msgFullScreenShown
+Full Screen is shown
+@@
+
+@msgFullScreenExited
+Exited full screen
+@@
+
+@msgFullScreenUnavailable
+Full screen not available
+@@
+
+@msgStopped
+Stopped
+@@
+
+@msgAlreadyStopped
+Already stopped
+@@
+
 @msgChecked
 checked
 @@
@@ -173,25 +197,30 @@ No layered dialog or anchored playlist found
 VLC Media Player JAWS Script Hotkeys:
 
 Playback Control Navigation (in main window):
-Tab: Move to next playback control.
+Tab: Move to next playback control (announces "No controls, exit full screen first" when controls are hidden in full screen).
 Shift+Tab: Move to previous playback control.
 Enter: Activate the selected playback control.
 JAWSKey+F5: Restore focus to the playback controls pane.
+Control+L: Toggle anchored Playlist view and switch to native Playlist navigation.
 Control+Tab: Bring layered panels, dialogs, or the anchored playlist to the front.
-Escape: Leave a stuck menu and return focus to parent menu or main window.
+Escape: Exit full screen mode, or leave a stuck menu and return focus to parent menu or main window.
 
 Playback Status and Controls:
-I (or JAWSKey+PageDown): Read status bar information (track title, elapsed and total time, playing state, and checked modes).
+I (or JAWSKey+PageDown): Read status bar information (track title, elapsed and total time, playing state, recording, muted, and active modes).
+S: Stop playback (Stopped or Already stopped).
+F / F11: Toggle full screen mode (Full Screen is shown, Exited full screen, or Full screen not available).
 L: Cycle Loop mode (Loop all, Loop one, No loop).
 R: Toggle Shuffle mode and announce its state.
 M: Toggle Mute and announce Muted or Unmuted.
 Shift+R: Toggle Recording and announce Recording started or Recording stopped.
 Left/Right Arrow (with Shift, Control, Alt, or Control+Alt): Seek backward/forward and announce elapsed time.
 Up/Down Arrow (and Control+Up/Down Arrow): Adjust volume and announce the new volume level.
-[ / ] / = / + / -: Change playback speed (speed changes are also announced automatically).
+[ / ] / + / -: Change playback speed (speed changes are also announced automatically).
+=: Reset playback speed to normal and announce Normal speed: 1.00x.
 
 Settings and Help:
 JAWSKey+Shift+V: Toggle announcing elapsed time and volume on or off (saved automatically).
+JAWSKey+Q: Announce the installed VLC script version/revision.
 JAWSKey+H: Display this hotkey help list.
 JAWSKey+F1: Speak screen-sensitive help for the current VLC view.
 

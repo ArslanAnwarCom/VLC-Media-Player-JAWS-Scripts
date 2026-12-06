@@ -65,6 +65,10 @@ Void Function CancelAllVlcTimers ()
 		UnscheduleFunction (g_iPlaylistTimer)
 		g_iPlaylistTimer = 0
 	endIf
+	if g_iFullscreenTimer then
+		UnscheduleFunction (g_iFullscreenTimer)
+		g_iFullscreenTimer = 0
+	endIf
 EndFunction
 
 Int Function EnsureUIA ()
@@ -170,6 +174,24 @@ Int Function IsDigitsOnly (string sText)
 		i = i + 1
 	endWhile
 	return TRUE
+EndFunction
+
+Int Function HasAnyDigit (string sText)
+	var
+		int i,
+		int iLen,
+		string sCh
+
+	iLen = StringLength (sText)
+	i = 1
+	while i <= iLen
+		sCh = SubString (sText, i, 1)
+		if StringContains ("0123456789", sCh) then
+			return TRUE
+		endIf
+		i = i + 1
+	endWhile
+	return FALSE
 EndFunction
 
 Int Function IsSpeedString (string sText)
@@ -702,6 +724,50 @@ Int Function IsInsidePlaylistPanel (object oElem)
 	return FALSE
 EndFunction
 
+Int Function IsHwndFullscreen (handle hWnd)
+	var
+		string sClass,
+		int iStyle,
+		int iWidth,
+		int iHeight
+
+	if !hWnd || !IsWindowVisible (hWnd) then
+		return FALSE
+	endIf
+	sClass = GetWindowClass (hWnd)
+	if sClass == VLC_CLASS_TOOL || sClass == VLC_CLASS_POPUPMENU then
+		return FALSE
+	endIf
+	iStyle = GetWindowStyleBits (hWnd)
+	if (iStyle & VLC_WS_CAPTION) == VLC_WS_CAPTION then
+		return FALSE
+	endIf
+	iWidth = GetWindowRight (hWnd) - GetWindowLeft (hWnd)
+	iHeight = GetWindowBottom (hWnd) - GetWindowTop (hWnd)
+	return (iWidth >= 800 && iHeight >= 600)
+EndFunction
+
+Int Function IsVlcFullscreen ()
+	var
+		handle hFg,
+		handle hApp,
+		handle hMain
+
+	hFg = GetForegroundWindow ()
+	if IsHwndFullscreen (hFg) then
+		return TRUE
+	endIf
+	hApp = GetAppMainWindow (GetFocus ())
+	if hApp && hApp != hFg && IsHwndFullscreen (hApp) then
+		return TRUE
+	endIf
+	hMain = GetVlcMainWindowHandle ()
+	if hMain && hMain != hFg && hMain != hApp && IsHwndFullscreen (hMain) then
+		return TRUE
+	endIf
+	return FALSE
+EndFunction
+
 Int Function IsVlcMainPlaybackWindow ()
 	; True when focus is on VLC's main playback canvas (not in a dialog, menu,
 	; anchored playlist mode, edit box, list/tree, combo box, spin button, etc.)
@@ -1132,7 +1198,12 @@ Void Function MoveToPlaybackItem (int iTargetIndex)
 
 	hMain = GetVlcMainWindowHandle ()
 	if !hMain then
-		SayMessage (OT_ERROR, msgNoControlsAvailable)
+		if IsVlcFullscreen () then
+			SayMessage (OT_STATUS, msgNoControlsExitFullScreen)
+			BrailleMessage (msgNoControlsExitFullScreen)
+		else
+			SayMessage (OT_ERROR, msgNoControlsAvailable)
+		endIf
 		return
 	endIf
 	oMain = GetUIAElementForHandle (hMain)
@@ -1140,7 +1211,12 @@ Void Function MoveToPlaybackItem (int iTargetIndex)
 	iCount = CollectionItemCount (colControls)
 
 	if iCount == 0 then
-		SayMessage (OT_ERROR, msgNoControlsAvailable)
+		if IsVlcFullscreen () then
+			SayMessage (OT_STATUS, msgNoControlsExitFullScreen)
+			BrailleMessage (msgNoControlsExitFullScreen)
+		else
+			SayMessage (OT_ERROR, msgNoControlsAvailable)
+		endIf
 		return
 	endIf
 
@@ -1703,6 +1779,115 @@ Void Function ReportRepeatStateDelayed ()
 	oMain = GetUIAElementForHandle (hMain)
 	bAfter = IsModeButtonChecked (oMain, VLC_CHECK_REPEAT)
 	ResolveAndSpeakLoopTransition (g_bRepeatCheckedBefore, bAfter)
+EndFunction
+
+Void Function AdvanceAndSpeakLoop (int bBeforeChecked, int bHasBefore)
+	var
+		int iNow,
+		int bRapid,
+		string sLabel
+
+	iNow = GetTickCount ()
+	bRapid = (g_iLastLoopTick > 0 && (iNow - g_iLastLoopTick) >= 0 && (iNow - g_iLastLoopTick) < 300)
+	g_iLastLoopTick = iNow
+
+	if bRapid || !bHasBefore then
+		if g_iLoopMode == VLC_LOOP_NONE then
+			g_iLoopMode = VLC_LOOP_ALL
+		elif g_iLoopMode == VLC_LOOP_ALL then
+			g_iLoopMode = VLC_LOOP_ONE
+		else
+			g_iLoopMode = VLC_LOOP_NONE
+		endIf
+		sLabel = GetLoopModeLabel (g_iLoopMode)
+		SayMessage (OT_STATUS, sLabel)
+		BrailleMessage (sLabel)
+		return
+	endIf
+
+	if !bBeforeChecked then
+		g_iLoopMode = VLC_LOOP_ALL
+		sLabel = GetLoopModeLabel (g_iLoopMode)
+		SayMessage (OT_STATUS, sLabel)
+		BrailleMessage (sLabel)
+		return
+	endIf
+
+	if g_iLoopMode == VLC_LOOP_ALL then
+		g_iLoopMode = VLC_LOOP_ONE
+		sLabel = GetLoopModeLabel (g_iLoopMode)
+		SayMessage (OT_STATUS, sLabel)
+		BrailleMessage (sLabel)
+	elif g_iLoopMode == VLC_LOOP_ONE then
+		g_iLoopMode = VLC_LOOP_NONE
+		sLabel = GetLoopModeLabel (g_iLoopMode)
+		SayMessage (OT_STATUS, sLabel)
+		BrailleMessage (sLabel)
+	else
+		; Loop was already enabled before JAWS tracked it: check once after VLC updates
+		g_bRepeatCheckedBefore = TRUE
+		if g_iRepeatTimer then
+			UnscheduleFunction (g_iRepeatTimer)
+		endIf
+		g_iRepeatTimer = ScheduleFunction ("ReportRepeatStateDelayed", VLC_DELAY_STATE)
+	endIf
+EndFunction
+
+Void Function AdvanceAndSpeakMute (int bWasUnmuteDesc, int bHasCtrl)
+	var
+		int iNow,
+		int bRapid,
+		int bNextMuted
+
+	iNow = GetTickCount ()
+	bRapid = (g_iLastMuteTick > 0 && (iNow - g_iLastMuteTick) >= 0 && (iNow - g_iLastMuteTick) < 300)
+	g_iLastMuteTick = iNow
+
+	if bHasCtrl && !bRapid then
+		bNextMuted = !bWasUnmuteDesc
+	else
+		bNextMuted = !g_bIsMuted
+	endIf
+	g_bIsMuted = bNextMuted
+	if g_bIsMuted then
+		SayMessage (OT_STATUS, msgMuted)
+		BrailleMessage (msgMuted)
+	else
+		SayMessage (OT_STATUS, msgUnmuted)
+		BrailleMessage (msgUnmuted)
+	endIf
+EndFunction
+
+Void Function CheckFullscreenAfterToggle ()
+	var
+		int bNowFs
+
+	g_iFullscreenTimer = 0
+	bNowFs = IsVlcFullscreen ()
+	g_bIsFullscreen = bNowFs
+	if !g_bFullscreenBefore && bNowFs then
+		SayMessage (OT_STATUS, msgFullScreenShown)
+		BrailleMessage (msgFullScreenShown)
+	elif g_bFullscreenBefore && !bNowFs then
+		SayMessage (OT_STATUS, msgFullScreenExited)
+		BrailleMessage (msgFullScreenExited)
+	elif !g_bFullscreenBefore && !bNowFs then
+		SayMessage (OT_STATUS, msgFullScreenUnavailable)
+		BrailleMessage (msgFullScreenUnavailable)
+	endIf
+EndFunction
+
+Void Function CheckFullscreenAfterEscape ()
+	var
+		int bNowFs
+
+	g_iFullscreenTimer = 0
+	bNowFs = IsVlcFullscreen ()
+	if !bNowFs then
+		g_bIsFullscreen = FALSE
+		SayMessage (OT_STATUS, msgFullScreenExited)
+		BrailleMessage (msgFullScreenExited)
+	endIf
 EndFunction
 
 Void Function ReportShuffleStateDelayed ()
@@ -2495,7 +2680,7 @@ Script MoveToNextPlaybackControl ()
 		return
 	endIf
 
-	if IsVlcMainPlaybackWindow () then
+	if IsVlcMainPlaybackWindow () || IsVlcFullscreen () then
 		MoveToPlaybackItem (g_iTpItemIndex + 1)
 		return
 	endIf
@@ -2530,7 +2715,7 @@ Script MoveToPreviousPlaybackControl ()
 		return
 	endIf
 
-	if IsVlcMainPlaybackWindow () then
+	if IsVlcMainPlaybackWindow () || IsVlcFullscreen () then
 		MoveToPlaybackItem (g_iTpItemIndex - 1)
 		return
 	endIf
@@ -2547,7 +2732,13 @@ Script ActivatePlaybackControl ()
 		object oCtrl,
 		int bActivated,
 		int bIsLoopCtrl,
+		int bIsMuteCtrl,
+		int bIsStopCtrl,
+		int bIsFullscreenCtrl,
 		int bLoopBefore,
+		int bMuteWasUnmute,
+		int bStopWasActive,
+		int bFsBefore,
 		string sCtrlInfo
 
 	if UserBufferIsActive () || !IsVlcMainPlaybackWindow () then
@@ -2572,33 +2763,61 @@ Script ActivatePlaybackControl ()
 	oCtrl = colControls [IntToString (g_iTpItemIndex)]
 	sCtrlInfo = StringLower (oCtrl.Name + " " + GetElementDescription (oCtrl))
 	bIsLoopCtrl = (StringContains (sCtrlInfo, "loop") || StringContains (sCtrlInfo, "repeat"))
+	bIsMuteCtrl = (StringContains (sCtrlInfo, "mute") > 0)
+	bIsStopCtrl = (StringContains (sCtrlInfo, "stop") && !StringContains (sCtrlInfo, "loop"))
+	bIsFullscreenCtrl = (StringContains (sCtrlInfo, "fullscreen") || StringContains (sCtrlInfo, "full screen"))
+
 	if bIsLoopCtrl then
 		bLoopBefore = IsElementCheckedOrPressed (oCtrl)
 	endIf
-	if StringContains (sCtrlInfo, "mute") then
-		g_bMuteDescWasUnmute = IsMuteControlUnmuteDesc (oCtrl)
+	if bIsMuteCtrl then
+		bMuteWasUnmute = IsMuteControlUnmuteDesc (oCtrl)
+	endIf
+	if bIsStopCtrl then
+		bStopWasActive = (IsVlcPlaying (oMain) || HasAnyDigit (GetStatusBarTimeRaw (oMain)))
+	endIf
+	if bIsFullscreenCtrl then
+		bFsBefore = IsVlcFullscreen ()
 	endIf
 
 	bActivated = InvokeUIAElement (oCtrl)
 	if bActivated then
-		Delay (VLC_DELAY_SHORT)
 		if bIsLoopCtrl then
-			ResolveAndSpeakLoopTransition (bLoopBefore, IsElementCheckedOrPressed (oCtrl))
-		elif StringContains (sCtrlInfo, "mute") then
-			ReportMuteStateDelayed ()
-		elif oCtrl.ControlType == UIA_CheckBoxControlTypeId
-		|| GetLegacyRole (oCtrl) == VLC_MSAA_ROLE_CHECKBUTTON
-		|| oCtrl.GetTogglePattern () then
-			if IsElementChecked (oCtrl) then
-				SayMessage (OT_STATUS, msgChecked)
-				BrailleMessage (msgChecked)
+			AdvanceAndSpeakLoop (bLoopBefore, TRUE)
+		elif bIsMuteCtrl then
+			AdvanceAndSpeakMute (bMuteWasUnmute, TRUE)
+		elif bIsStopCtrl then
+			g_bIsFullscreen = FALSE
+			g_bIsRecording = FALSE
+			if bStopWasActive then
+				SayMessage (OT_STATUS, msgStopped)
+				BrailleMessage (msgStopped)
 			else
-				SayMessage (OT_STATUS, msgUnchecked)
-				BrailleMessage (msgUnchecked)
+				SayMessage (OT_STATUS, msgAlreadyStopped)
+				BrailleMessage (msgAlreadyStopped)
 			endIf
-		elif (GetLegacyState (oCtrl) & VLC_MSAA_STATE_PRESSED) then
-			SayMessage (OT_STATUS, msgPressed)
-			BrailleMessage (msgPressed)
+		elif bIsFullscreenCtrl then
+			g_bFullscreenBefore = bFsBefore
+			if g_iFullscreenTimer then
+				UnscheduleFunction (g_iFullscreenTimer)
+			endIf
+			g_iFullscreenTimer = ScheduleFunction ("CheckFullscreenAfterToggle", VLC_DELAY_SHORT)
+		else
+			Delay (VLC_DELAY_SHORT)
+			if oCtrl.ControlType == UIA_CheckBoxControlTypeId
+			|| GetLegacyRole (oCtrl) == VLC_MSAA_ROLE_CHECKBUTTON
+			|| oCtrl.GetTogglePattern () then
+				if IsElementChecked (oCtrl) then
+					SayMessage (OT_STATUS, msgChecked)
+					BrailleMessage (msgChecked)
+				else
+					SayMessage (OT_STATUS, msgUnchecked)
+					BrailleMessage (msgUnchecked)
+				endIf
+			elif (GetLegacyState (oCtrl) & VLC_MSAA_STATE_PRESSED) then
+				SayMessage (OT_STATUS, msgPressed)
+				BrailleMessage (msgPressed)
+			endIf
 		endIf
 	else
 		Beep ()
@@ -2730,67 +2949,166 @@ EndScript
 Script ToggleRepeat ()
 	var
 		handle hMain,
-		object oMain
+		object oMain,
+		int bHasBefore,
+		int bBeforeChecked
 
 	if !IsVlcMainPlaybackWindow () then
 		TypeCurrentScriptKey ()
 		return
 	endIf
 
+	bHasBefore = FALSE
+	bBeforeChecked = FALSE
 	hMain = GetVlcMainWindowHandle ()
 	if hMain then
 		oMain = GetUIAElementForHandle (hMain)
-		g_bRepeatCheckedBefore = IsModeButtonChecked (oMain, VLC_CHECK_REPEAT)
-	else
-		g_bRepeatCheckedBefore = (g_iLoopMode != VLC_LOOP_NONE)
+		bBeforeChecked = IsModeButtonChecked (oMain, VLC_CHECK_REPEAT)
+		bHasBefore = TRUE
 	endIf
 
 	TypeCurrentScriptKey ()
-	if g_iRepeatTimer then
-		UnscheduleFunction (g_iRepeatTimer)
-	endIf
-	g_iRepeatTimer = ScheduleFunction ("ReportRepeatStateDelayed", VLC_DELAY_STATE)
+	AdvanceAndSpeakLoop (bBeforeChecked, bHasBefore)
 EndScript
 
 Script ToggleShuffle ()
+	var
+		handle hMain,
+		object oMain,
+		int iNow,
+		int bRapid,
+		int bBefore,
+		int bNextState,
+		string sMsg
+
 	if !IsVlcMainPlaybackWindow () then
 		TypeCurrentScriptKey ()
 		return
 	endIf
 
-	SayMessage (OT_STATUS, msgShuffleMode)
-	TypeCurrentScriptKey ()
-	if g_iShuffleTimer then
-		UnscheduleFunction (g_iShuffleTimer)
+	iNow = GetTickCount ()
+	bRapid = (g_iLastShuffleTick > 0 && (iNow - g_iLastShuffleTick) >= 0 && (iNow - g_iLastShuffleTick) < 300)
+	hMain = GetVlcMainWindowHandle ()
+	if hMain && !bRapid then
+		oMain = GetUIAElementForHandle (hMain)
+		bBefore = IsModeButtonChecked (oMain, VLC_CHECK_SHUFFLE)
+		bNextState = !bBefore
+	else
+		bNextState = !g_bLastShuffleState
 	endIf
-	g_iShuffleTimer = ScheduleFunction ("ReportShuffleStateDelayed", VLC_DELAY_STATE)
+
+	TypeCurrentScriptKey ()
+	g_iLastShuffleTick = GetTickCount ()
+	g_bLastShuffleState = bNextState
+	if bNextState then
+		sMsg = msgShuffleMode + " " + msgChecked
+	else
+		sMsg = msgShuffleMode + " " + msgUnchecked
+	endIf
+	SayMessage (OT_STATUS, sMsg)
+	BrailleMessage (sMsg)
 EndScript
 
 Script ToggleMute ()
 	var
 		handle hMain,
 		object oMain,
-		object oMute
+		object oMute,
+		int bHasCtrl,
+		int bWasUnmute
 
 	if !IsVlcMainPlaybackWindow () then
 		TypeCurrentScriptKey ()
 		return
 	endIf
 
+	bHasCtrl = FALSE
+	bWasUnmute = FALSE
 	hMain = GetVlcMainWindowHandle ()
 	if hMain then
 		oMain = GetUIAElementForHandle (hMain)
 		oMute = GetMuteButton (oMain)
-		g_bMuteDescWasUnmute = IsMuteControlUnmuteDesc (oMute)
-	else
-		g_bMuteDescWasUnmute = FALSE
+		if oMute then
+			bWasUnmute = IsMuteControlUnmuteDesc (oMute)
+			bHasCtrl = TRUE
+		endIf
 	endIf
 
 	TypeCurrentScriptKey ()
-	if g_iMuteTimer then
-		UnscheduleFunction (g_iMuteTimer)
+	AdvanceAndSpeakMute (bWasUnmute, bHasCtrl)
+EndScript
+
+Script StopPlayback ()
+	var
+		handle hMain,
+		object oMain,
+		int bWasFs,
+		int bHasActive
+
+	bWasFs = IsVlcFullscreen ()
+	if !bWasFs && !IsVlcMainPlaybackWindow () then
+		TypeCurrentScriptKey ()
+		return
 	endIf
-	g_iMuteTimer = ScheduleFunction ("ReportMuteStateDelayed", VLC_DELAY_SHORT)
+
+	bHasActive = bWasFs
+	if !bHasActive then
+		hMain = GetVlcMainWindowHandle ()
+		if hMain then
+			oMain = GetUIAElementForHandle (hMain)
+			if IsVlcPlaying (oMain) || HasAnyDigit (GetStatusBarTimeRaw (oMain)) then
+				bHasActive = TRUE
+			endIf
+		endIf
+	endIf
+
+	TypeCurrentScriptKey ()
+	g_bIsFullscreen = FALSE
+	g_bIsRecording = FALSE
+	if bHasActive then
+		SayMessage (OT_STATUS, msgStopped)
+		BrailleMessage (msgStopped)
+	else
+		SayMessage (OT_STATUS, msgAlreadyStopped)
+		BrailleMessage (msgAlreadyStopped)
+	endIf
+EndScript
+
+Script ToggleFullscreen ()
+	var
+		handle hMain,
+		object oMain,
+		int bWasFs,
+		string sKey
+
+	bWasFs = IsVlcFullscreen ()
+	if !bWasFs && !IsVlcMainPlaybackWindow () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	sKey = StringLower (GetCurrentScriptKeyName ())
+	; Fast-path: pressing F (not F11) when no media is loaded can never enter video fullscreen
+	if !bWasFs && sKey == "f" then
+		hMain = GetVlcMainWindowHandle ()
+		if hMain then
+			oMain = GetUIAElementForHandle (hMain)
+			if StringIsBlank (GetStatusBarTitle (oMain)) then
+				TypeCurrentScriptKey ()
+				g_bIsFullscreen = FALSE
+				SayMessage (OT_STATUS, msgFullScreenUnavailable)
+				BrailleMessage (msgFullScreenUnavailable)
+				return
+			endIf
+		endIf
+	endIf
+
+	g_bFullscreenBefore = bWasFs
+	TypeCurrentScriptKey ()
+	if g_iFullscreenTimer then
+		UnscheduleFunction (g_iFullscreenTimer)
+	endIf
+	g_iFullscreenTimer = ScheduleFunction ("CheckFullscreenAfterToggle", VLC_DELAY_SHORT)
 EndScript
 
 Script ToggleRecord ()
@@ -2837,8 +3155,10 @@ Script VlcNormalSpeed ()
 		g_sLastSpeed = "1.00x"
 		if g_iSpeedTimer then
 			UnscheduleFunction (g_iSpeedTimer)
+			g_iSpeedTimer = 0
 		endIf
-		g_iSpeedTimer = ScheduleFunction ("ReportNormalSpeedDelayed", VLC_DELAY_SHORT)
+		SayFormattedMessage (OT_STATUS, msgNormalSpeed, "1.00x")
+		BrailleMessage (FormatString (msgNormalSpeed, "1.00x"))
 	endIf
 EndScript
 
@@ -2925,14 +3245,23 @@ Script LeaveMenu ()
 		object oParent,
 		object oGrandParent,
 		object oGreatGrand,
-		int iState
+		int iState,
+		int bWasFs
 
 	if UserBufferIsActive () then
 		UserBufferDeactivate ()
 		return
 	endIf
 
+	bWasFs = IsVlcFullscreen ()
 	TypeCurrentScriptKey ()
+	if bWasFs then
+		if g_iFullscreenTimer then
+			UnscheduleFunction (g_iFullscreenTimer)
+		endIf
+		g_iFullscreenTimer = ScheduleFunction ("CheckFullscreenAfterEscape", VLC_DELAY_SHORT)
+		return
+	endIf
 	Delay (VLC_DELAY_SHORT)
 
 	hMain = GetVlcMainWindowHandle ()

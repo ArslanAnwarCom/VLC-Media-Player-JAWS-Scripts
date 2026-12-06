@@ -9,7 +9,8 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 
 ## Features
 
-- **Playback Controls Navigation:** Move through visible playback controls in VLC's main window with `Tab` and `Shift+Tab`, activate them with `Enter`, and restore focus to the playback controls pane with `JAWSKey+F5`.
+- **Playback Controls Navigation:** Move through visible playback controls in VLC's main window with `Tab` and `Shift+Tab`, activate them with `Enter`, and restore focus to the playback controls pane with `JAWSKey+F5`. Pressing `Tab` while controls are hidden in full screen announces `No controls, exit full screen first`.
+- **Stop & Full Screen Announcements:** Press `S` (or the Stop button) to hear `Stopped` or `Already stopped`; press `F` / `F11` (or the Fullscreen button) to hear `Full Screen is shown`, `Exited full screen`, or `Full screen not available` when no video is playing; press `Escape` to hear `Exited full screen` when leaving full screen.
 - **Status Bar Readout:** Press `I` (or `JAWSKey+PageDown`) to hear the current track title, elapsed and total time in natural spoken format, playback state (`playing`), `recording`, `Muted`, and active modes (`Loop all`, `Loop one`, `Random`, etc.). Works even when VLC's Status Bar is hidden.
 - **Elapsed Time on Seek:** Automatically announces elapsed time when skipping backward or forward with VLC's seek shortcuts.
 - **Volume & Mute Feedback:** Announces the new volume percentage when adjusting volume and speaks `Muted` or `Unmuted` when pressing `M` or activating the Mute button.
@@ -40,6 +41,8 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 | `Left` / `Right Arrow` (plain, `Shift`, `Control`, `Alt`, `Control+Alt`) | Seek backward / forward and announce elapsed time |
 | `Up` / `Down Arrow`, `Control+Up` / `Down Arrow` | Adjust volume and announce the new volume level |
 | `M` | Toggle Mute (`Muted` / `Unmuted`) |
+| `S` | Stop playback (`Stopped` / `Already stopped`) |
+| `F` / `F11` | Toggle full screen (`Full Screen is shown` / `Exited full screen`, or `Full screen not available` when no video is playing) |
 | `L` | Cycle Loop mode (`Loop all` / `Loop one` / `No loop`) |
 | `R` | Toggle Shuffle / Random mode (`checked` / `unchecked`) |
 | `Shift+R` | Toggle Recording (`Recording started` / `Recording stopped`) |
@@ -47,7 +50,7 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 | `=` | Reset playback speed to normal and announce `Normal speed: 1.00x` |
 | `Control+L` | Toggle the anchored Playlist view (`Playlist opened` / `Playlist closed`) and enable native playlist navigation |
 | `Control+Tab` | Bring layered VLC dialogs/panels or the anchored playlist to the front |
-| `Escape` | Leave a stuck Qt5 menu and return focus |
+| `Escape` | Exit full screen (`Exited full screen`), or leave a stuck Qt5 menu and return focus |
 | `JAWSKey+Shift+V` | Toggle elapsed time and volume announcements on or off |
 | `JAWSKey+Q` | Announce the installed VLC script version/revision |
 | `JAWSKey+H` | Open the hotkey list in the JAWS Virtual Viewer |
