@@ -165,6 +165,114 @@ Announce elapsed time and volume off
 selected
 @@
 
+@msgCutTag
+cut
+@@
+
+@msgPlSelectedOne
+Selected %1
+@@
+
+@msgPlSelectedMany
+Selected %1, %2 items selected
+@@
+
+@msgPlUnselected
+Unselected %1
+@@
+
+@msgPlUnselectedOneLeft
+Unselected %1, 1 item selected
+@@
+
+@msgPlUnselectedManyLeft
+Unselected %1, %2 items selected
+@@
+
+@msgPlSelectedAll
+Selected all %1 items
+@@
+
+@msgPlSelectionCleared
+Selection cleared
+@@
+
+@msgPlCutOne
+Cut %1, ready to move
+@@
+
+@msgPlCutMany
+Cut %1 items, ready to move
+@@
+
+@msgPlCutCancelled
+Cut cancelled
+@@
+
+@msgPlNothingCut
+Nothing cut to paste
+@@
+
+@msgPlNoTrackFocused
+No track focused
+@@
+
+@msgPlEmpty
+Playlist is empty
+@@
+
+@msgPlMoveToTracksSelect
+Move to the playlist tracks list to select tracks
+@@
+
+@msgPlMoveToTracksCut
+Move to the playlist tracks list to cut tracks
+@@
+
+@msgPlMoveToTracksPaste
+Move to the playlist tracks list to paste tracks
+@@
+
+@msgPlFocusTracksFirst
+Focus the playlist tracks list first
+@@
+
+@msgPlCannotPasteHere
+Cannot paste here
+@@
+
+@msgPlAlreadyInPosition
+Already in position, no items moved
+@@
+
+@msgPlMoveFailed
+Could not move items
+@@
+
+@msgPlMovedAboveTarget
+Moved %1 above %2
+@@
+
+@msgPlMovedAboveFocused
+Moved %1 above the focused item
+@@
+
+@msgPlMovedBelowTarget
+Moved %1 below %2
+@@
+
+@msgPlMovedBelowFocused
+Moved %1 below the focused item
+@@
+
+@msgPlOneItem
+1 item
+@@
+
+@msgPlManyItems
+%1 items
+@@
+
 @msgDeselected
 deselected
 @@
@@ -217,6 +325,16 @@ Left/Right Arrow (with Shift, Control, Alt, or Control+Alt): Seek backward/forwa
 Up/Down Arrow (and Control+Up/Down Arrow): Adjust volume and announce the new volume level.
 [ / ] / + / -: Change playback speed (speed changes are also announced automatically).
 =: Reset playback speed to normal and announce Normal speed: 1.00x.
+
+Playlist Multi-Selection & Reordering (inside Playlist tracks):
+Up/Down or Control+Up/Down Arrow: Navigate tracks (speaks Title, Duration) without clearing selection or changing volume.
+Control+Space: Select or unselect the focused track without pausing playback.
+Shift+Up/Down Arrow: Extend selection to the previous or next track.
+Control+A: Select all tracks in the playlist.
+Control+X or Control+Shift+X: Cut selected track(s) (or focused track) for moving.
+Control+Shift+V (or Control+V when tracks are cut): Move cut track(s) above the focused track.
+Control+Alt+V: Move cut track(s) below the focused track.
+Escape: Cancel a pending cut or clear selection.
 
 Settings and Help:
 JAWSKey+Shift+V: Toggle announcing elapsed time and volume on or off (saved automatically).

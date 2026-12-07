@@ -69,6 +69,20 @@ Void Function CancelAllVlcTimers ()
 		UnscheduleFunction (g_iFullscreenTimer)
 		g_iFullscreenTimer = 0
 	endIf
+	if g_iPlPasteTimer then
+		UnscheduleFunction (g_iPlPasteTimer)
+		g_iPlPasteTimer = 0
+	endIf
+EndFunction
+
+Void Function ResetPlaylistSelection ()
+	g_sPlSelectedRows = ""
+	g_iPlSelectionAnchor = -1
+	g_sPlCutRows = ""
+	g_colPlCutSigs = new collection
+	g_colPlCutIdx = new collection
+	g_iPlCutCount = 0
+	g_bPlPasteAfter = FALSE
 EndFunction
 
 Int Function EnsureUIA ()
@@ -988,6 +1002,10 @@ Void Function AutoStartEvent ()
 	g_iRecordTimer = 0
 	g_iMuteTimer = 0
 	g_iPlaylistTimer = 0
+	g_iFullscreenTimer = 0
+	g_iPlPasteTimer = 0
+	g_iPlDragToggleOffset = 0
+	ResetPlaylistSelection ()
 	g_iFakeCaret = 0
 	g_iStartSelection = -1
 	g_sLastEditValue = ""
@@ -2180,6 +2198,7 @@ Void Function ReportPlaylistToggleDelayed ()
 		endIf
 	else
 		g_bAnchoredPlaylist = FALSE
+		ResetPlaylistSelection ()
 		SayMessage (OT_STATUS, msgPlaylistClosed)
 		BrailleMessage (msgPlaylistClosed)
 	endIf
@@ -2275,6 +2294,1349 @@ Void Function SelectPlaylistSibling (int bNext)
 	else
 		Beep ()
 	endIf
+EndFunction
+
+; =============================================================================
+; SECTION 8B: Accessible Playlist Multi-Selection, Title+Duration & Drag-Drop
+; =============================================================================
+
+Int Function IsTrackItemType (int iType)
+	return (iType == UIA_TreeItemControlTypeId || iType == UIA_ListItemControlTypeId || iType == UIA_DataItemControlTypeId)
+EndFunction
+
+Int Function IsTrackContainerType (int iType)
+	return (iType == UIA_TreeControlTypeId || iType == UIA_ListControlTypeId || iType == UIA_TableControlTypeId || iType == UIA_DataGridControlTypeId)
+EndFunction
+
+Int Function IsDurationText (string sText)
+	var
+		string sClean,
+		int iLen,
+		int i,
+		int iColons,
+		string sCh
+
+	sClean = TrimString (sText)
+	iLen = StringLength (sClean)
+	if iLen < 4 || iLen > 10 then
+		return FALSE
+	endIf
+	iColons = 0
+	i = 1
+	while i <= iLen
+		sCh = SubString (sClean, i, 1)
+		if sCh == ":" then
+			iColons = iColons + 1
+		elif !StringContains ("0123456789", sCh) then
+			return FALSE
+		endIf
+		i = i + 1
+	endWhile
+	return (iColons == 1 || iColons == 2)
+EndFunction
+
+Int Function IsSourcesSidebarTree (object oTree)
+	var
+		object oChildren,
+		int i,
+		int iChecked,
+		string sName
+
+	if !oTree then
+		return FALSE
+	endIf
+	oChildren = oTree.FindAll (TreeScope_Children, FSUIACreateTrueCondition ())
+	if !oChildren then
+		return FALSE
+	endIf
+	i = 0
+	iChecked = 0
+	while i < oChildren.Count && iChecked < 12
+		if IsTrackItemType (oChildren (i).ControlType) then
+			sName = StringLower (TrimString (oChildren (i).Name))
+			if sName == "media library" || sName == "my computer" || sName == "local network"
+			|| sName == "internet" || sName == "discs" then
+				return TRUE
+			endIf
+			iChecked = iChecked + 1
+		endIf
+		i = i + 1
+	endWhile
+	return FALSE
+EndFunction
+
+Int Function IsPlaylistTrackContainer (object oElem)
+	if !oElem then
+		return FALSE
+	endIf
+	if oElem.Name == VLC_WND_STANDARD_PL then
+		return TRUE
+	endIf
+	if !IsTrackContainerType (oElem.ControlType) then
+		return FALSE
+	endIf
+	if IsSourcesSidebarTree (oElem) then
+		return FALSE
+	endIf
+	return TRUE
+EndFunction
+
+Object Function GetTrackContainerForElement (object oElem)
+	var
+		object oCur,
+		int iDepth
+
+	oCur = oElem
+	iDepth = 0
+	while oCur && iDepth < 6
+		if IsTrackContainerType (oCur.ControlType) || oCur.Name == VLC_WND_STANDARD_PL then
+			if IsPlaylistTrackContainer (oCur) then
+				return oCur
+			endIf
+			return Null ()
+		endIf
+		oCur = GetParentElement (oCur)
+		iDepth = iDepth + 1
+	endWhile
+	return Null ()
+EndFunction
+
+Int Function IsInSourcesSidebar (object oElem)
+	var
+		object oCur,
+		int iDepth
+
+	oCur = oElem
+	iDepth = 0
+	while oCur && iDepth < 6
+		if IsTrackContainerType (oCur.ControlType) then
+			return IsSourcesSidebarTree (oCur)
+		endIf
+		oCur = GetParentElement (oCur)
+		iDepth = iDepth + 1
+	endWhile
+	return FALSE
+EndFunction
+
+Object Function ResolveFocusedPlaylistItem (object oTree, object oFocus)
+	; In Qt5 QTreeView, FSUIAGetFocusedElement() can return the Tree container itself
+	; while the active track row cell carries HasKeyboardFocus / MSAA FOCUSED / SELECTED.
+	var
+		object oDeep,
+		object oFound,
+		object oChildren,
+		object oChild,
+		object oSel,
+		object oFallbackSel,
+		int i,
+		int iState
+
+	if oFocus && IsTrackItemType (oFocus.ControlType) then
+		return oFocus
+	endIf
+
+	; 1) Try JAWS deepest focus element first
+	oDeep = CreateUIAFocusElement (TRUE)
+	if oDeep && IsTrackItemType (oDeep.ControlType) then
+		return oDeep
+	endIf
+
+	if !oTree then
+		return Null ()
+	endIf
+
+	; 2) Fast UIA query for focused TreeItem child
+	oFound = oTree.FindFirst (TreeScope_Children, FSUIACreateAndCondition (FSUIACreateBoolCondition (UIA_HasKeyboardFocusPropertyId, TRUE), FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_TreeItemControlTypeId)))
+	if oFound then
+		return oFound
+	endIf
+
+	; 3) Check descendants in case track items are nested or ListItem/DataItem
+	oFound = oTree.FindFirst (TreeScope_Descendants, FSUIACreateBoolCondition (UIA_HasKeyboardFocusPropertyId, TRUE))
+	if oFound && IsTrackItemType (oFound.ControlType) then
+		return oFound
+	endIf
+
+	; 4) Scan direct track children for MSAA FOCUSED (preferred) or SELECTED (fallback)
+	oChildren = oTree.FindAll (TreeScope_Children, FSUIACreateTrueCondition ())
+	if !oChildren then
+		return Null ()
+	endIf
+	oFallbackSel = Null ()
+	i = 0
+	while i < oChildren.Count
+		oChild = oChildren (i)
+		if IsTrackItemType (oChild.ControlType) then
+			iState = GetLegacyState (oChild)
+			if (iState & VLC_MSAA_STATE_FOCUSED) then
+				return oChild
+			endIf
+			if !oFallbackSel then
+				if (iState & VLC_MSAA_STATE_SELECTED) then
+					oFallbackSel = oChild
+				else
+					oSel = oChild.GetSelectionItemPattern ()
+					if oSel && oSel.IsSelected then
+						oFallbackSel = oChild
+					endIf
+				endIf
+			endIf
+		endIf
+		i = i + 1
+	endWhile
+
+	return oFallbackSel
+EndFunction
+
+Void Function FocusPlaylistRow (object oTarget)
+	var
+		object oScroll,
+		object oSel
+
+	if !oTarget then
+		return
+	endIf
+	oScroll = oTarget.GetScrollItemPattern ()
+	if oScroll then
+		oScroll.ScrollIntoView ()
+	endIf
+	oSel = oTarget.GetSelectionItemPattern ()
+	if oSel then
+		oSel.Select ()
+	endIf
+	oTarget.SetFocus ()
+	if !oTarget.HasKeyboardFocus && !(GetLegacyState (oTarget) & VLC_MSAA_STATE_FOCUSED) then
+		ClickUIAElement (oTarget, FALSE)
+		oTarget.SetFocus ()
+	endIf
+EndFunction
+
+String Function GetCellText (object oCell)
+	var
+		string sTxt
+
+	if !oCell then
+		return ""
+	endIf
+	sTxt = TrimString (StripHtmlTags (oCell.Name))
+	if !StringIsBlank (sTxt) then
+		return sTxt
+	endIf
+	return TrimString (GetElementValue (oCell))
+EndFunction
+
+Int Function GetPlaylistRowCellCount (object oCell)
+	var
+		object oRect,
+		object oCur,
+		object oSib,
+		object oSibRect,
+		int iBaseMidY,
+		int iSibMidY,
+		int iDiff,
+		int iCount,
+		int iSteps
+
+	if !oCell then
+		return 0
+	endIf
+	oRect = oCell.BoundingRectangle
+	if !oRect || (oRect.bottom - oRect.top) <= 0 then
+		return 1
+	endIf
+	iBaseMidY = (oRect.top + oRect.bottom) / 2
+	iCount = 1
+
+	oCur = oCell
+	iSteps = 0
+	while iSteps < 8
+		oSib = GetPreviousSiblingElement (oCur)
+		if !oSib || !IsTrackItemType (oSib.ControlType) then
+			iSteps = 99
+		else
+			oSibRect = oSib.BoundingRectangle
+			if oSibRect && (oSibRect.bottom - oSibRect.top) > 0 then
+				iSibMidY = (oSibRect.top + oSibRect.bottom) / 2
+				iDiff = iSibMidY - iBaseMidY
+				if iDiff < 0 then iDiff = 0 - iDiff endIf
+				if iDiff <= 3 then
+					iCount = iCount + 1
+					oCur = oSib
+				else
+					iSteps = 99
+				endIf
+			else
+				iSteps = 99
+			endIf
+		endIf
+		iSteps = iSteps + 1
+	endWhile
+
+	oCur = oCell
+	iSteps = 0
+	while iSteps < 8
+		oSib = GetNextSiblingElement (oCur)
+		if !oSib || !IsTrackItemType (oSib.ControlType) then
+			iSteps = 99
+		else
+			oSibRect = oSib.BoundingRectangle
+			if oSibRect && (oSibRect.bottom - oSibRect.top) > 0 then
+				iSibMidY = (oSibRect.top + oSibRect.bottom) / 2
+				iDiff = iSibMidY - iBaseMidY
+				if iDiff < 0 then iDiff = 0 - iDiff endIf
+				if iDiff <= 3 then
+					iCount = iCount + 1
+					oCur = oSib
+				else
+					iSteps = 99
+				endIf
+			else
+				iSteps = 99
+			endIf
+		endIf
+		iSteps = iSteps + 1
+	endWhile
+
+	return iCount
+EndFunction
+
+String Function GetPlaylistRowSignature (object oCell)
+	; Returns "Title\tDuration" for any cell on a VLC playlist row (walks same-Y siblings left to right).
+	var
+		object oRect,
+		object oLeft,
+		object oSib,
+		object oSibRect,
+		int iBaseMidY,
+		int iSibMidY,
+		int iDiff,
+		int iSteps,
+		string sTxt,
+		string sTitle,
+		string sDur
+
+	if !oCell then
+		return "\t"
+	endIf
+	oRect = oCell.BoundingRectangle
+	if !oRect || (oRect.bottom - oRect.top) <= 0 then
+		return GetCellText (oCell) + "\t"
+	endIf
+	iBaseMidY = (oRect.top + oRect.bottom) / 2
+
+	; Walk left to find column 0 on this visual row
+	oLeft = oCell
+	iSteps = 0
+	while iSteps < 8
+		oSib = GetPreviousSiblingElement (oLeft)
+		if !oSib || !IsTrackItemType (oSib.ControlType) then
+			iSteps = 99
+		else
+			oSibRect = oSib.BoundingRectangle
+			if oSibRect && (oSibRect.bottom - oSibRect.top) > 0 then
+				iSibMidY = (oSibRect.top + oSibRect.bottom) / 2
+				iDiff = iSibMidY - iBaseMidY
+				if iDiff < 0 then iDiff = 0 - iDiff endIf
+				if iDiff <= 3 then
+					oLeft = oSib
+				else
+					iSteps = 99
+				endIf
+			else
+				iSteps = 99
+			endIf
+		endIf
+		iSteps = iSteps + 1
+	endWhile
+
+	; Walk right across all cells on this visual row to collect Title and Duration
+	sTitle = ""
+	sDur = ""
+	oSib = oLeft
+	iSteps = 0
+	while oSib && iSteps < 10
+		if !IsTrackItemType (oSib.ControlType) then
+			iSteps = 99
+		else
+			oSibRect = oSib.BoundingRectangle
+			if oSibRect && (oSibRect.bottom - oSibRect.top) > 0 then
+				iSibMidY = (oSibRect.top + oSibRect.bottom) / 2
+				iDiff = iSibMidY - iBaseMidY
+				if iDiff < 0 then iDiff = 0 - iDiff endIf
+				if iDiff <= 3 then
+					sTxt = GetCellText (oSib)
+					if !StringIsBlank (sTxt) then
+						if IsDurationText (sTxt) && StringIsBlank (sDur) then
+							sDur = sTxt
+						elif StringIsBlank (sTitle) then
+							sTitle = sTxt
+						endIf
+					endIf
+					oSib = GetNextSiblingElement (oSib)
+				else
+					iSteps = 99
+				endIf
+			else
+				iSteps = 99
+			endIf
+		endIf
+		iSteps = iSteps + 1
+	endWhile
+
+	if StringIsBlank (sTitle) then
+		sTitle = GetCellText (oLeft)
+	endIf
+	return sTitle + "\t" + sDur
+EndFunction
+
+String Function GetSignatureTitle (string sSig)
+	return TrimString (StringSegment (sSig, "\t", 1))
+EndFunction
+
+String Function GetSignatureDuration (string sSig)
+	return TrimString (StringSegment (sSig, "\t", 2))
+EndFunction
+
+Collection Function SortVisiblePlaylistRows (collection colRows)
+	; Sorts visible rows in-place by visual BoundingRectangle.Top (fixes stale Qt5 UIA child order after drops).
+	var
+		int iCount,
+		collection colVisPos,
+		collection colVisObj,
+		collection colVisTop,
+		int iVisCount,
+		int i,
+		int j,
+		int iCmpTop,
+		int bShift,
+		object oRow,
+		object oTmpObj,
+		object oRect,
+		int iKeyTop,
+		object oKeyObj,
+		int iPos
+
+	iCount = CollectionItemCount (colRows)
+	if iCount <= 1 then
+		return colRows
+	endIf
+
+	colVisPos = new collection
+	colVisObj = new collection
+	colVisTop = new collection
+	iVisCount = 0
+
+	i = 0
+	while i < iCount
+		oRow = colRows [IntToString (i)]
+		oRect = oRow.BoundingRectangle
+		if oRect && (oRect.Right - oRect.Left) > 0 && (oRect.Bottom - oRect.Top) > 0 then
+			colVisPos [IntToString (iVisCount)] = i
+			colVisObj [IntToString (iVisCount)] = oRow
+			colVisTop [IntToString (iVisCount)] = oRect.Top
+			iVisCount = iVisCount + 1
+		endIf
+		i = i + 1
+	endWhile
+
+	if iVisCount <= 1 then
+		return colRows
+	endIf
+
+	; Insertion sort visible entries by Top coordinate
+	i = 1
+	while i < iVisCount
+		iKeyTop = colVisTop [IntToString (i)]
+		oKeyObj = colVisObj [IntToString (i)]
+		j = i - 1
+		bShift = TRUE
+		while j >= 0 && bShift
+			iCmpTop = colVisTop [IntToString (j)]
+			if iCmpTop > iKeyTop then
+				oTmpObj = colVisObj [IntToString (j)]
+				colVisTop [IntToString (j + 1)] = iCmpTop
+				colVisObj [IntToString (j + 1)] = oTmpObj
+				j = j - 1
+			else
+				bShift = FALSE
+			endIf
+		endWhile
+		colVisTop [IntToString (j + 1)] = iKeyTop
+		colVisObj [IntToString (j + 1)] = oKeyObj
+		i = i + 1
+	endWhile
+
+	i = 0
+	while i < iVisCount
+		iPos = colVisPos [IntToString (i)]
+		oTmpObj = colVisObj [IntToString (i)]
+		colRows [IntToString (iPos)] = oTmpObj
+		i = i + 1
+	endWhile
+
+	return colRows
+EndFunction
+
+Collection Function GetPlaylistRows (object oTree, object oFocusItem)
+	var
+		collection colItems,
+		collection colRows,
+		object oRowParent,
+		object oChildren,
+		object oItem,
+		object oBaseRect,
+		object oCurRect,
+		int i,
+		int j,
+		int iItemCount,
+		int iFirstVis,
+		int iColCount,
+		int iPrevLeft,
+		int iDiff,
+		int iOutIdx
+
+	colRows = new collection
+	if !oTree then
+		return colRows
+	endIf
+
+	oRowParent = oTree
+	if oFocusItem && !FSUIACompareElements (oFocusItem, oTree) && IsTrackItemType (oFocusItem.ControlType) then
+		oItem = GetParentElement (oFocusItem)
+		if oItem then
+			oRowParent = oItem
+		endIf
+	endIf
+
+	oChildren = oRowParent.FindAll (TreeScope_Children, FSUIACreateTrueCondition ())
+	if !oChildren then
+		return colRows
+	endIf
+
+	colItems = new collection
+	iItemCount = 0
+	i = 0
+	while i < oChildren.Count
+		oItem = oChildren (i)
+		if IsTrackItemType (oItem.ControlType) then
+			colItems [IntToString (iItemCount)] = oItem
+			iItemCount = iItemCount + 1
+		endIf
+		i = i + 1
+	endWhile
+
+	if iItemCount == 0 then
+		return colRows
+	endIf
+
+	; Detect multi-column stride (e.g. Title, Duration, Album exposed as sibling TreeItems on same Y)
+	iColCount = 1
+	iFirstVis = -1
+	i = 0
+	while i < iItemCount && iFirstVis < 0
+		oItem = colItems [IntToString (i)]
+		oBaseRect = oItem.BoundingRectangle
+		if oBaseRect && (oBaseRect.Right - oBaseRect.Left) > 0 && (oBaseRect.Bottom - oBaseRect.Top) > 0 then
+			iFirstVis = i
+		endIf
+		i = i + 1
+	endWhile
+
+	if iFirstVis >= 0 then
+		oItem = colItems [IntToString (iFirstVis)]
+		oBaseRect = oItem.BoundingRectangle
+		iPrevLeft = oBaseRect.Left
+		j = iFirstVis + 1
+		while j < iItemCount
+			oItem = colItems [IntToString (j)]
+			oCurRect = oItem.BoundingRectangle
+			if oCurRect && (oCurRect.Right - oCurRect.Left) > 0 && (oCurRect.Bottom - oCurRect.Top) > 0 then
+				iDiff = oCurRect.Top - oBaseRect.Top
+				if iDiff < 0 then iDiff = 0 - iDiff endIf
+				if iDiff <= 2 && oCurRect.Left > iPrevLeft then
+					iColCount = iColCount + 1
+					iPrevLeft = oCurRect.Left
+					j = j + 1
+				else
+					j = iItemCount
+				endIf
+			else
+				j = iItemCount
+			endIf
+		endWhile
+	endIf
+
+	iOutIdx = 0
+	i = 0
+	while i < iItemCount
+		oItem = colItems [IntToString (i)]
+		colRows [IntToString (iOutIdx)] = oItem
+		iOutIdx = iOutIdx + 1
+		i = i + iColCount
+	endWhile
+
+	return SortVisiblePlaylistRows (colRows)
+EndFunction
+
+Int Function GetPlaylistRowIndex (collection colRows, object oFocus)
+	var
+		int iCount,
+		int i,
+		object oFocusRect,
+		object oRow,
+		object oRowRect,
+		int iFocusMidY,
+		int iRowMidY,
+		int iDiff,
+		int iBestIdx,
+		int iBestDist,
+		int iMaxTol,
+		string sFocusSig
+
+	if !oFocus then
+		return -1
+	endIf
+	; Never match a container element's full bounding rectangle against row midpoints!
+	if !IsTrackItemType (oFocus.ControlType) then
+		return -1
+	endIf
+	iCount = CollectionItemCount (colRows)
+	if iCount == 0 then
+		return -1
+	endIf
+
+	; Pass 1: Match by vertical screen coordinate (most reliable in Qt5 multi-column QTreeView)
+	oFocusRect = oFocus.BoundingRectangle
+	if oFocusRect && (oFocusRect.Bottom - oFocusRect.Top) > 0 then
+		iFocusMidY = (oFocusRect.Top + oFocusRect.Bottom) / 2
+		iMaxTol = (oFocusRect.Bottom - oFocusRect.Top) / 2
+		if iMaxTol < 4 then iMaxTol = 4 endIf
+		iBestIdx = -1
+		iBestDist = 999999
+		i = 0
+		while i < iCount
+			oRow = colRows [IntToString (i)]
+			oRowRect = oRow.BoundingRectangle
+			if oRowRect && (oRowRect.Bottom - oRowRect.Top) > 0 then
+				iRowMidY = (oRowRect.Top + oRowRect.Bottom) / 2
+				iDiff = iRowMidY - iFocusMidY
+				if iDiff < 0 then iDiff = 0 - iDiff endIf
+				if iDiff <= iMaxTol && iDiff < iBestDist then
+					iBestDist = iDiff
+					iBestIdx = i
+				endIf
+			endIf
+			i = i + 1
+		endWhile
+		if iBestIdx >= 0 then
+			return iBestIdx
+		endIf
+	endIf
+
+	; Pass 2: Direct UIA element comparison
+	i = 0
+	while i < iCount
+		oRow = colRows [IntToString (i)]
+		if FSUIACompareElements (oRow, oFocus) then
+			return i
+		endIf
+		i = i + 1
+	endWhile
+
+	; Pass 3: Match by (Title, Duration) signature
+	sFocusSig = GetPlaylistRowSignature (oFocus)
+	if !StringIsBlank (GetSignatureTitle (sFocusSig)) then
+		i = 0
+		while i < iCount
+			oRow = colRows [IntToString (i)]
+			if GetPlaylistRowSignature (oRow) == sFocusSig then
+				return i
+			endIf
+			i = i + 1
+		endWhile
+	endIf
+
+	return -1
+EndFunction
+
+Int Function IsRowInIndexList (string sList, int iIdx)
+	if iIdx < 0 || StringIsBlank (sList) then
+		return FALSE
+	endIf
+	return (StringContains (sList, "|" + IntToString (iIdx) + "|") > 0)
+EndFunction
+
+Int Function SpeakPlaylistTrackRow (object oTree, object oItem)
+	; Announces "<Title>, <Duration>" (plus "cut"/"selected" tag if marked) for a multi-column playlist track.
+	; Returns TRUE if handled, FALSE for single-column trees (e.g. Preferences dialog) so JAWS handles them normally.
+	var
+		string sSig,
+		string sTitle,
+		string sDur,
+		string sOut,
+		int iRowIdx
+
+	if !oTree || !oItem then
+		return FALSE
+	endIf
+	sSig = GetPlaylistRowSignature (oItem)
+	sTitle = GetSignatureTitle (sSig)
+	sDur = GetSignatureDuration (sSig)
+	if StringIsBlank (sDur) && GetPlaylistRowCellCount (oItem) <= 1 then
+		return FALSE
+	endIf
+	if StringIsBlank (sTitle) then
+		return FALSE
+	endIf
+
+	sOut = sTitle
+	if !StringIsBlank (sDur) && sDur != sTitle then
+		sOut = sOut + ", " + sDur
+	endIf
+	if !StringIsBlank (g_sPlSelectedRows) || !StringIsBlank (g_sPlCutRows) then
+		iRowIdx = GetPlaylistRowIndex (GetPlaylistRows (oTree, oItem), oItem)
+		if IsRowInIndexList (g_sPlCutRows, iRowIdx) then
+			sOut = sOut + ", " + msgCutTag
+		elif IsRowInIndexList (g_sPlSelectedRows, iRowIdx) then
+			sOut = sOut + ", " + msgSelected
+		endIf
+	endIf
+
+	SayMessage (OT_CONTROL_NAME, sOut)
+	BrailleMessage (sOut)
+	return TRUE
+EndFunction
+
+String Function AddRowToIndexList (string sList, int iIdx)
+	if iIdx < 0 then
+		return sList
+	endIf
+	if IsRowInIndexList (sList, iIdx) then
+		return sList
+	endIf
+	if StringIsBlank (sList) then
+		return "|" + IntToString (iIdx) + "|"
+	endIf
+	return sList + IntToString (iIdx) + "|"
+EndFunction
+
+String Function RemoveRowFromIndexList (string sList, int iIdx)
+	var
+		string sOut
+
+	if !IsRowInIndexList (sList, iIdx) then
+		return sList
+	endIf
+	sOut = StringReplaceSubstrings (sList, "|" + IntToString (iIdx) + "|", "|")
+	if sOut == "|" then
+		return ""
+	endIf
+	return sOut
+EndFunction
+
+Int Function CountIndexList (string sList)
+	var
+		int iLen,
+		int i,
+		int iPipes
+
+	if StringIsBlank (sList) then
+		return 0
+	endIf
+	iLen = StringLength (sList)
+	iPipes = 0
+	i = 1
+	while i <= iLen
+		if SubString (sList, i, 1) == "|" then
+			iPipes = iPipes + 1
+		endIf
+		i = i + 1
+	endWhile
+	if iPipes < 2 then
+		return 0
+	endIf
+	return iPipes - 1
+EndFunction
+
+Int Function FindRowBySignature (collection colRows, string sSig, int iPreferIdx)
+	var
+		int iCount,
+		int i,
+		string sWantTitle,
+		string sRowSig,
+		int iBestExact,
+		int iBestExactDist,
+		int iBestTitle,
+		int iBestTitleDist,
+		int iDist
+
+	iCount = CollectionItemCount (colRows)
+	sWantTitle = GetSignatureTitle (sSig)
+	iBestExact = -1
+	iBestExactDist = 999999
+	iBestTitle = -1
+	iBestTitleDist = 999999
+
+	i = 0
+	while i < iCount
+		sRowSig = GetPlaylistRowSignature (colRows [IntToString (i)])
+		iDist = i - iPreferIdx
+		if iDist < 0 then iDist = 0 - iDist endIf
+		if iPreferIdx < 0 then iDist = i endIf
+
+		if sRowSig == sSig then
+			if iDist < iBestExactDist then
+				iBestExactDist = iDist
+				iBestExact = i
+			endIf
+		elif !StringIsBlank (sWantTitle) && GetSignatureTitle (sRowSig) == sWantTitle then
+			if iDist < iBestTitleDist then
+				iBestTitleDist = iDist
+				iBestTitle = i
+			endIf
+		endIf
+		i = i + 1
+	endWhile
+
+	if iBestExact >= 0 then
+		return iBestExact
+	endIf
+	return iBestTitle
+EndFunction
+
+Int Function IsRowVisibleInTree (object oRow, object oTreeRect, int iHeaderH)
+	var
+		object oRect,
+		int iMidY,
+		int iVpTop,
+		int iVpBot
+
+	if !oRow || !oTreeRect then
+		return FALSE
+	endIf
+	if !IsElementVisibleAndEnabled (oRow) then
+		return FALSE
+	endIf
+	oRect = oRow.BoundingRectangle
+	if !oRect || (oRect.right - oRect.left) <= 0 || (oRect.bottom - oRect.top) <= 0 then
+		return FALSE
+	endIf
+	iVpTop = oTreeRect.top + iHeaderH + 1
+	iVpBot = oTreeRect.bottom - 2
+	if iVpBot <= iVpTop then
+		iVpTop = oTreeRect.top + 2
+	endIf
+	iMidY = (oRect.top + oRect.bottom) / 2
+	return (iMidY >= iVpTop && iMidY <= iVpBot)
+EndFunction
+
+Int Function GetTreeHeaderHeight (object oTree)
+	var
+		object oHdr,
+		object oRect
+
+	if !oTree then
+		return 0
+	endIf
+	oHdr = oTree.FindFirst (TreeScope_Children, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_HeaderControlTypeId))
+	if oHdr then
+		oRect = oHdr.BoundingRectangle
+		if oRect && (oRect.bottom - oRect.top) > 0 then
+			return oRect.bottom - oRect.top
+		endIf
+	endIf
+	return 24
+EndFunction
+
+Int Function DragVisiblePlaylistRow (object oSrc, object oDst, int bPlaceAfter, object oTreeRect, int bIsLastRow)
+	var
+		object oSrcRect,
+		object oDstRect,
+		int iSrcW,
+		int iDstW,
+		int iOffsetX,
+		int iSrcX,
+		int iSrcY,
+		int iDstX,
+		int iDstY,
+		int iBreakY,
+		int iSteps,
+		int iStep,
+		int iCurX,
+		int iCurY,
+		int iLock
+
+	if !oSrc || !oDst then
+		return FALSE
+	endIf
+	oSrcRect = oSrc.BoundingRectangle
+	oDstRect = oDst.BoundingRectangle
+	if !oSrcRect || !oDstRect then
+		return FALSE
+	endIf
+	if (oSrcRect.Bottom - oSrcRect.Top) <= 0 || (oDstRect.Bottom - oDstRect.Top) <= 0 then
+		return FALSE
+	endIf
+
+	iSrcW = oSrcRect.Right - oSrcRect.Left
+	iDstW = oDstRect.Right - oDstRect.Left
+	iOffsetX = iSrcW / 3
+	if iOffsetX > 60 then iOffsetX = 60 endIf
+	if iOffsetX < 20 then iOffsetX = 20 endIf
+
+	; Alternate X by 16px across consecutive drags so Windows never sees a double-click (auto-play)
+	if g_iPlDragToggleOffset == 0 then
+		g_iPlDragToggleOffset = 16
+	else
+		g_iPlDragToggleOffset = 0
+	endIf
+
+	iSrcX = oSrcRect.Left + iOffsetX + g_iPlDragToggleOffset
+	if iSrcX >= oSrcRect.Right - 4 then
+		iSrcX = (oSrcRect.Left + oSrcRect.Right) / 2
+	endIf
+	iSrcY = (oSrcRect.Top + oSrcRect.Bottom) / 2
+
+	iOffsetX = iDstW / 3
+	if iOffsetX > 60 then iOffsetX = 60 endIf
+	if iOffsetX < 20 then iOffsetX = 20 endIf
+	iDstX = oDstRect.Left + iOffsetX
+	if iDstX >= oDstRect.Right - 4 then
+		iDstX = (oDstRect.Left + oDstRect.Right) / 2
+	endIf
+
+	if bPlaceAfter then
+		if bIsLastRow && oTreeRect && (oDstRect.Bottom + 6) < oTreeRect.Bottom then
+			iDstY = oDstRect.Bottom + 4
+		else
+			iDstY = oDstRect.Bottom - 1
+		endIf
+	else
+		iDstY = oDstRect.Top + 1
+	endIf
+
+	; Break Qt5 QApplication::startDragDistance() (~10px) toward destination so Qt5 enters OLE DoDragDrop
+	if iDstY >= iSrcY then
+		iBreakY = iSrcY + 12
+		if iBreakY > iDstY then iBreakY = iDstY endIf
+	else
+		iBreakY = iSrcY - 12
+		if iBreakY < iDstY then iBreakY = iDstY endIf
+	endIf
+
+	SaveCursor ()
+	JAWSCursor ()
+	MoveTo (iSrcX, iSrcY)
+	Delay (1, TRUE)
+
+	; Press & hold left mouse button
+	iLock = LeftMouseButtonLock ()
+	if iLock != POINTER_ATTACHED then
+		iLock = LeftMouseButtonLock ()
+	endIf
+
+	; Step 1: break Qt5 drag threshold and let Qt5 enter OLE drag loop
+	MoveTo (iSrcX, iBreakY)
+	Delay (1, TRUE)
+
+	; Step 2: smooth interpolated moves so Qt5 updates dropIndicatorPosition
+	iSteps = 8
+	iStep = 1
+	while iStep <= iSteps
+		iCurX = iSrcX + ((iDstX - iSrcX) * iStep) / iSteps
+		iCurY = iBreakY + ((iDstY - iBreakY) * iStep) / iSteps
+		MoveTo (iCurX, iCurY)
+		if iStep == 4 then
+			Delay (1, TRUE)
+		endIf
+		iStep = iStep + 1
+	endWhile
+	MoveTo (iDstX, iDstY)
+	Delay (1, TRUE)
+
+	; Step 3: release left mouse button to complete drop (guarantee POINTER_DETACHED)
+	iLock = LeftMouseButtonLock ()
+	if iLock == POINTER_ATTACHED then
+		LeftMouseButtonLock ()
+	endIf
+
+	RestoreCursor ()
+	Delay (2, TRUE)
+	return TRUE
+EndFunction
+
+Int Function MoveSinglePlaylistRow (object oTree, int iSrcIdx, int iDstIdx, int bPlaceAfter)
+	var
+		collection colRows,
+		int iCount,
+		object oTreeRect,
+		int iHeaderH,
+		object oSrc,
+		object oDst,
+		object oScroll
+
+	if iSrcIdx == iDstIdx then
+		return TRUE
+	endIf
+	if !bPlaceAfter && iSrcIdx == iDstIdx - 1 then
+		return TRUE
+	endIf
+	if bPlaceAfter && iSrcIdx == iDstIdx + 1 then
+		return TRUE
+	endIf
+
+	colRows = GetPlaylistRows (oTree, Null ())
+	iCount = CollectionItemCount (colRows)
+	if iSrcIdx < 0 || iSrcIdx >= iCount || iDstIdx < 0 || iDstIdx >= iCount then
+		return FALSE
+	endIf
+
+	oTreeRect = oTree.BoundingRectangle
+	iHeaderH = GetTreeHeaderHeight (oTree)
+
+	oSrc = colRows [IntToString (iSrcIdx)]
+	if !IsRowVisibleInTree (oSrc, oTreeRect, iHeaderH) then
+		oScroll = oSrc.GetScrollItemPattern ()
+		if oScroll then
+			oScroll.ScrollIntoView ()
+			Delay (1)
+		endIf
+		colRows = GetPlaylistRows (oTree, Null ())
+		if iSrcIdx >= CollectionItemCount (colRows) then
+			return FALSE
+		endIf
+		oSrc = colRows [IntToString (iSrcIdx)]
+	endIf
+
+	oDst = colRows [IntToString (iDstIdx)]
+	if !IsRowVisibleInTree (oDst, oTreeRect, iHeaderH) then
+		oScroll = oDst.GetScrollItemPattern ()
+		if oScroll then
+			oScroll.ScrollIntoView ()
+			Delay (1)
+		endIf
+		colRows = GetPlaylistRows (oTree, Null ())
+		iCount = CollectionItemCount (colRows)
+		if iSrcIdx >= iCount || iDstIdx >= iCount then
+			return FALSE
+		endIf
+		oSrc = colRows [IntToString (iSrcIdx)]
+		oDst = colRows [IntToString (iDstIdx)]
+	endIf
+
+	if !IsRowVisibleInTree (oSrc, oTreeRect, iHeaderH) || !IsRowVisibleInTree (oDst, oTreeRect, iHeaderH) then
+		return FALSE
+	endIf
+
+	; When placing below a non-last row, dropping AboveItem on the next row is 100% equivalent and most reliable
+	if bPlaceAfter && (iDstIdx + 1) < iCount && IsRowVisibleInTree (colRows [IntToString (iDstIdx + 1)], oTreeRect, iHeaderH) then
+		return DragVisiblePlaylistRow (oSrc, colRows [IntToString (iDstIdx + 1)], FALSE, oTreeRect, FALSE)
+	endIf
+
+	return DragVisiblePlaylistRow (oSrc, oDst, bPlaceAfter, oTreeRect, (iDstIdx == iCount - 1))
+EndFunction
+
+Void Function ExecutePlaylistPasteDelayed ()
+	var
+		object oFocus,
+		object oTree,
+		collection colRows,
+		int bAfter,
+		int iTargetIdx,
+		string sAnchorSig,
+		int iAnchorIdx,
+		string sTargetTitle,
+		string sFirstCutTitle,
+		string sMovedTitle,
+		int iActualMoved,
+		int bAttemptedMove,
+		int iFinalFocus,
+		int iStep,
+		int iExpectedSrc,
+		string sSrcSig,
+		int iSrcIdx,
+		int iDstIdx,
+		int bAlreadyInPlace,
+		int iNewSrcIdx,
+		int iNewDstIdx,
+		int iMovedNowIdx,
+		int iNewAnchorIdx,
+		string sItemLabel,
+		string sMsg
+
+	g_iPlPasteTimer = 0
+	if g_iPlCutCount <= 0 then
+		return
+	endIf
+	bAfter = g_bPlPasteAfter
+
+	oFocus = GetFocusedUIAElement ()
+	oTree = GetTrackContainerForElement (oFocus)
+	if !oTree then
+		SayMessage (OT_ERROR, msgPlCannotPasteHere)
+		return
+	endIf
+	oFocus = ResolveFocusedPlaylistItem (oTree, oFocus)
+	if !oFocus then
+		SayMessage (OT_ERROR, msgPlCannotPasteHere)
+		return
+	endIf
+
+	colRows = GetPlaylistRows (oTree, oFocus)
+	iTargetIdx = GetPlaylistRowIndex (colRows, oFocus)
+	if iTargetIdx < 0 || iTargetIdx >= CollectionItemCount (colRows) then
+		SayMessage (OT_ERROR, msgPlCannotPasteHere)
+		return
+	endIf
+
+	sAnchorSig = GetPlaylistRowSignature (colRows [IntToString (iTargetIdx)])
+	iAnchorIdx = iTargetIdx
+	sTargetTitle = GetSignatureTitle (sAnchorSig)
+	sFirstCutTitle = GetSignatureTitle (g_colPlCutSigs ["0"])
+	sMovedTitle = ""
+
+	iActualMoved = 0
+	bAttemptedMove = FALSE
+	iFinalFocus = iTargetIdx
+	iStep = 0
+	while iStep < g_iPlCutCount
+		sSrcSig = g_colPlCutSigs [IntToString (iStep)]
+		iExpectedSrc = g_colPlCutIdx [IntToString (iStep)]
+
+		colRows = GetPlaylistRows (oTree, Null ())
+		iSrcIdx = FindRowBySignature (colRows, sSrcSig, iExpectedSrc)
+		iDstIdx = FindRowBySignature (colRows, sAnchorSig, iAnchorIdx)
+
+		if iSrcIdx >= 0 && iDstIdx >= 0 && iSrcIdx != iDstIdx then
+			bAlreadyInPlace = ((!bAfter && iSrcIdx == iDstIdx - 1) || (bAfter && iSrcIdx == iDstIdx + 1))
+			if !bAlreadyInPlace then
+				bAttemptedMove = TRUE
+				if MoveSinglePlaylistRow (oTree, iSrcIdx, iDstIdx, bAfter) then
+					; Verify move took effect; retry once if Qt5 missed the drop
+					colRows = GetPlaylistRows (oTree, Null ())
+					iNewSrcIdx = FindRowBySignature (colRows, sSrcSig, iDstIdx)
+					iNewDstIdx = FindRowBySignature (colRows, sAnchorSig, iDstIdx)
+					if iNewSrcIdx == iSrcIdx && iNewDstIdx == iDstIdx then
+						Delay (1, TRUE)
+						MoveSinglePlaylistRow (oTree, iSrcIdx, iDstIdx, bAfter)
+						colRows = GetPlaylistRows (oTree, Null ())
+						iNewSrcIdx = FindRowBySignature (colRows, sSrcSig, iDstIdx)
+						iNewDstIdx = FindRowBySignature (colRows, sAnchorSig, iDstIdx)
+					endIf
+					if iNewSrcIdx != iSrcIdx || iNewDstIdx != iDstIdx then
+						if StringIsBlank (sMovedTitle) then
+							sMovedTitle = GetSignatureTitle (sSrcSig)
+						endIf
+						iActualMoved = iActualMoved + 1
+					endIf
+				endIf
+			endIf
+
+			colRows = GetPlaylistRows (oTree, Null ())
+			iMovedNowIdx = FindRowBySignature (colRows, sSrcSig, iDstIdx)
+			if iMovedNowIdx >= 0 then
+				iFinalFocus = iMovedNowIdx
+			endIf
+
+			if bAfter then
+				; Next item lands immediately below the item we just moved
+				sAnchorSig = sSrcSig
+				if iMovedNowIdx >= 0 then
+					iAnchorIdx = iMovedNowIdx
+				else
+					iAnchorIdx = iDstIdx
+				endIf
+			else
+				iNewAnchorIdx = FindRowBySignature (colRows, sAnchorSig, iDstIdx)
+				if iNewAnchorIdx >= 0 then
+					iAnchorIdx = iNewAnchorIdx
+				endIf
+			endIf
+		endIf
+		iStep = iStep + 1
+	endWhile
+
+	ResetPlaylistSelection ()
+
+	if iActualMoved <= 0 then
+		if bAttemptedMove then
+			SayMessage (OT_ERROR, msgPlMoveFailed)
+			BrailleMessage (msgPlMoveFailed)
+		else
+			SayMessage (OT_STATUS, msgPlAlreadyInPosition)
+			BrailleMessage (msgPlAlreadyInPosition)
+		endIf
+		return
+	endIf
+
+	; Refocus moved track cleanly
+	colRows = GetPlaylistRows (oTree, Null ())
+	if iFinalFocus >= 0 && iFinalFocus < CollectionItemCount (colRows) then
+		oFocus = colRows [IntToString (iFinalFocus)]
+		FocusPlaylistRow (oFocus)
+	endIf
+
+	if iActualMoved == 1 then
+		if !StringIsBlank (sMovedTitle) then
+			sItemLabel = sMovedTitle
+		elif !StringIsBlank (sFirstCutTitle) then
+			sItemLabel = sFirstCutTitle
+		else
+			sItemLabel = msgPlOneItem
+		endIf
+	else
+		sItemLabel = FormatString (msgPlManyItems, IntToString (iActualMoved))
+	endIf
+
+	if bAfter then
+		if !StringIsBlank (sTargetTitle) then
+			sMsg = FormatString (msgPlMovedBelowTarget, sItemLabel, sTargetTitle)
+		else
+			sMsg = FormatString (msgPlMovedBelowFocused, sItemLabel)
+		endIf
+	else
+		if !StringIsBlank (sTargetTitle) then
+			sMsg = FormatString (msgPlMovedAboveTarget, sItemLabel, sTargetTitle)
+		else
+			sMsg = FormatString (msgPlMovedAboveFocused, sItemLabel)
+		endIf
+	endIf
+	SayMessage (OT_STATUS, sMsg)
+	BrailleMessage (sMsg)
+EndFunction
+
+Int Function TryCutPlaylistTracks (int bExplicitKey)
+	var
+		object oFocus,
+		object oTree,
+		collection colRows,
+		int iCount,
+		int iIdx,
+		int i,
+		int iCutIdx,
+		string sSig,
+		string sTitle,
+		string sMsg
+
+	oFocus = GetFocusedUIAElement ()
+	if !oFocus || oFocus.ControlType == UIA_EditControlTypeId || IsInMenu () then
+		return FALSE
+	endIf
+	if IsInSourcesSidebar (oFocus) then
+		if bExplicitKey then
+			SayMessage (OT_STATUS, msgPlMoveToTracksCut)
+			return TRUE
+		endIf
+		return FALSE
+	endIf
+
+	oTree = GetTrackContainerForElement (oFocus)
+	if !oTree then
+		if bExplicitKey && g_bAnchoredPlaylist then
+			SayMessage (OT_STATUS, msgPlFocusTracksFirst)
+			return TRUE
+		endIf
+		return FALSE
+	endIf
+	oFocus = ResolveFocusedPlaylistItem (oTree, oFocus)
+
+	colRows = GetPlaylistRows (oTree, oFocus)
+	iCount = CollectionItemCount (colRows)
+	if iCount == 0 then
+		SayMessage (OT_STATUS, msgPlEmpty)
+		return TRUE
+	endIf
+
+	iIdx = GetPlaylistRowIndex (colRows, oFocus)
+	g_colPlCutSigs = new collection
+	g_colPlCutIdx = new collection
+	g_sPlCutRows = ""
+	g_iPlCutCount = 0
+
+	; Collect selected rows in ascending order; fall back to focused row if none selected
+	if CountIndexList (g_sPlSelectedRows) > 0 then
+		i = 0
+		while i < iCount
+			if IsRowInIndexList (g_sPlSelectedRows, i) then
+				sSig = GetPlaylistRowSignature (colRows [IntToString (i)])
+				g_colPlCutSigs [IntToString (g_iPlCutCount)] = sSig
+				g_colPlCutIdx [IntToString (g_iPlCutCount)] = i
+				g_sPlCutRows = AddRowToIndexList (g_sPlCutRows, i)
+				g_iPlCutCount = g_iPlCutCount + 1
+			endIf
+			i = i + 1
+		endWhile
+	endIf
+
+	if g_iPlCutCount == 0 then
+		if iIdx < 0 || iIdx >= iCount then
+			SayMessage (OT_STATUS, msgPlNoTrackFocused)
+			return TRUE
+		endIf
+		sSig = GetPlaylistRowSignature (colRows [IntToString (iIdx)])
+		g_colPlCutSigs ["0"] = sSig
+		g_colPlCutIdx ["0"] = iIdx
+		g_sPlCutRows = AddRowToIndexList ("", iIdx)
+		g_iPlCutCount = 1
+	endIf
+
+	if g_iPlCutCount == 1 then
+		sTitle = GetSignatureTitle (g_colPlCutSigs ["0"])
+		if StringIsBlank (sTitle) then
+			sTitle = msgPlOneItem
+		endIf
+		sMsg = FormatString (msgPlCutOne, sTitle)
+	else
+		sMsg = FormatString (msgPlCutMany, IntToString (g_iPlCutCount))
+	endIf
+	SayMessage (OT_STATUS, sMsg)
+	BrailleMessage (sMsg)
+	return TRUE
+EndFunction
+
+Int Function MovePlaylistFocusStep (int bDown)
+	var
+		object oFocus,
+		object oTree,
+		collection colRows,
+		int iCount,
+		int iIdx,
+		int iNext,
+		object oTarget,
+		object oScroll
+
+	oFocus = GetFocusedUIAElement ()
+	if !oFocus || oFocus.ControlType == UIA_EditControlTypeId || IsInMenu () then
+		return FALSE
+	endIf
+	oTree = GetTrackContainerForElement (oFocus)
+	if !oTree then
+		return FALSE
+	endIf
+	oFocus = ResolveFocusedPlaylistItem (oTree, oFocus)
+
+	colRows = GetPlaylistRows (oTree, oFocus)
+	iCount = CollectionItemCount (colRows)
+	if iCount == 0 then
+		return TRUE
+	endIf
+	iIdx = GetPlaylistRowIndex (colRows, oFocus)
+	if iIdx < 0 then
+		iNext = 0
+	elif bDown then
+		iNext = iIdx + 1
+	else
+		iNext = iIdx - 1
+	endIf
+
+	if iNext < 0 || iNext >= iCount then
+		Beep ()
+		return TRUE
+	endIf
+
+	oTarget = colRows [IntToString (iNext)]
+	FocusPlaylistRow (oTarget)
+	return TRUE
 EndFunction
 
 ; =============================================================================
@@ -2613,6 +3975,28 @@ Void Function FocusChangedEventEx (handle hwndFocus, int nObject, int nChild, ha
 			endIf
 		endIf
 
+		; 4b) Playlist track item focus -> always speak Title, Duration (plus cut/selected tag if marked)
+		if IsTrackItemType (iType) || IsTrackContainerType (iType) then
+			oParent = GetTrackContainerForElement (oFocus)
+			if oParent then
+				oPrev = ResolveFocusedPlaylistItem (oParent, oFocus)
+				if oPrev then
+					if SpeakPlaylistTrackRow (oParent, oPrev) then
+						return
+					elif !StringIsBlank (g_sPlSelectedRows) || !StringIsBlank (g_sPlCutRows) then
+						iRole = GetPlaylistRowIndex (GetPlaylistRows (oParent, oPrev), oPrev)
+						FocusChangedEventEx (hwndFocus, nObject, nChild, hwndPrevFocus, nPrevObject, nPrevChild, nChangeDepth)
+						if IsRowInIndexList (g_sPlCutRows, iRole) then
+							SayMessage (OT_STATUS, msgCutTag)
+						elif IsRowInIndexList (g_sPlSelectedRows, iRole) then
+							SayMessage (OT_STATUS, msgSelected)
+						endIf
+						return
+					endIf
+				endIf
+			endIf
+		endIf
+
 		; 5) Spin button focus -> announce value immediately
 		if iType == UIA_SpinnerControlTypeId || iRole == VLC_MSAA_ROLE_SPINBUTTON then
 			sVal = GetElementValue (oFocus)
@@ -2658,6 +4042,28 @@ Void Function FocusChangedEventEx (handle hwndFocus, int nObject, int nChild, ha
 	endIf
 
 	FocusChangedEventEx (hwndFocus, nObject, nChild, hwndPrevFocus, nPrevObject, nPrevChild, nChangeDepth)
+EndFunction
+
+Void Function ActiveItemChangedEvent (handle curHwnd, int curObjectId, int curChildId, handle prevHwnd, int prevObjectId, int prevChildId)
+	var
+		object oFocus,
+		object oTree,
+		object oItem
+
+	if EnsureUIA () && !UserBufferIsActive () && !IsInMenu () then
+		oFocus = GetFocusedUIAElement ()
+		if oFocus && (IsTrackItemType (oFocus.ControlType) || IsTrackContainerType (oFocus.ControlType)) then
+			oTree = GetTrackContainerForElement (oFocus)
+			if oTree then
+				oItem = ResolveFocusedPlaylistItem (oTree, oFocus)
+				if oItem && SpeakPlaylistTrackRow (oTree, oItem) then
+					return
+				endIf
+			endIf
+		endIf
+	endIf
+
+	ActiveItemChangedEvent (curHwnd, curObjectId, curChildId, prevHwnd, prevObjectId, prevChildId)
 EndFunction
 
 Void Function SpeakPaneStaticTexts (object oPane)
@@ -3305,6 +4711,22 @@ Script VlcSeekBackOrForward ()
 EndScript
 
 Script VlcVolumeKey ()
+	var
+		string sKey
+
+	if !UserBufferIsActive () && !IsInMenu () && !IsInQtEditableText () then
+		sKey = StringLower (GetCurrentScriptKeyName ())
+		if StringContains (sKey, "down") then
+			if MovePlaylistFocusStep (TRUE) then
+				return
+			endIf
+		elif StringContains (sKey, "up") then
+			if MovePlaylistFocusStep (FALSE) then
+				return
+			endIf
+		endIf
+	endIf
+
 	TypeCurrentScriptKey ()
 	if g_bReportTimeAndVolume && !UserBufferIsActive () && !IsInMenu () && !IsInQtEditableText () && GetVlcMainWindowHandle () then
 		if g_iVolumeTimer then
@@ -3312,6 +4734,248 @@ Script VlcVolumeKey ()
 		endIf
 		g_iVolumeTimer = ScheduleFunction ("SayVolumeNow", VLC_DELAY_SHORT)
 	endIf
+EndScript
+
+Script VlcPlaylistToggleSelect ()
+	var
+		object oFocus,
+		object oTree,
+		collection colRows,
+		int iIdx,
+		int iCount,
+		string sTitle,
+		string sMsg
+
+	if UserBufferIsActive () || IsInMenu () || IsInQtEditableText () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	oFocus = GetFocusedUIAElement ()
+	if IsInSourcesSidebar (oFocus) then
+		SayMessage (OT_STATUS, msgPlMoveToTracksSelect)
+		return
+	endIf
+	oTree = GetTrackContainerForElement (oFocus)
+	if !oTree then
+		if g_bAnchoredPlaylist then
+			SayMessage (OT_STATUS, msgPlFocusTracksFirst)
+			return
+		endIf
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	oFocus = ResolveFocusedPlaylistItem (oTree, oFocus)
+
+	colRows = GetPlaylistRows (oTree, oFocus)
+	iIdx = GetPlaylistRowIndex (colRows, oFocus)
+	if iIdx < 0 || iIdx >= CollectionItemCount (colRows) then
+		SayMessage (OT_STATUS, msgPlNoTrackFocused)
+		return
+	endIf
+
+	sTitle = GetSignatureTitle (GetPlaylistRowSignature (colRows [IntToString (iIdx)]))
+	if IsRowInIndexList (g_sPlSelectedRows, iIdx) then
+		g_sPlSelectedRows = RemoveRowFromIndexList (g_sPlSelectedRows, iIdx)
+		iCount = CountIndexList (g_sPlSelectedRows)
+		if iCount > 1 then
+			sMsg = FormatString (msgPlUnselectedManyLeft, sTitle, IntToString (iCount))
+		elif iCount == 1 then
+			sMsg = FormatString (msgPlUnselectedOneLeft, sTitle)
+		else
+			sMsg = FormatString (msgPlUnselected, sTitle)
+		endIf
+	else
+		g_sPlSelectedRows = AddRowToIndexList (g_sPlSelectedRows, iIdx)
+		g_iPlSelectionAnchor = iIdx
+		iCount = CountIndexList (g_sPlSelectedRows)
+		if iCount > 1 then
+			sMsg = FormatString (msgPlSelectedMany, sTitle, IntToString (iCount))
+		else
+			sMsg = FormatString (msgPlSelectedOne, sTitle)
+		endIf
+	endIf
+	SayMessage (OT_STATUS, sMsg)
+	BrailleMessage (sMsg)
+EndScript
+
+Void Function ExtendPlaylistSelection (int bDown)
+	var
+		object oFocus,
+		object oTree,
+		collection colRows,
+		int iCount,
+		int iIdx,
+		int iNext,
+		object oTarget,
+		object oScroll,
+		string sTitle,
+		string sMsg
+
+	oFocus = GetFocusedUIAElement ()
+	oTree = GetTrackContainerForElement (oFocus)
+	if !oTree then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	oFocus = ResolveFocusedPlaylistItem (oTree, oFocus)
+
+	colRows = GetPlaylistRows (oTree, oFocus)
+	iCount = CollectionItemCount (colRows)
+	if iCount == 0 then
+		return
+	endIf
+	iIdx = GetPlaylistRowIndex (colRows, oFocus)
+	if iIdx >= 0 then
+		if g_iPlSelectionAnchor < 0 then
+			g_iPlSelectionAnchor = iIdx
+		endIf
+		g_sPlSelectedRows = AddRowToIndexList (g_sPlSelectedRows, iIdx)
+	endIf
+
+	if bDown then
+		iNext = iIdx + 1
+	else
+		iNext = iIdx - 1
+	endIf
+	if iNext < 0 || iNext >= iCount then
+		Beep ()
+		return
+	endIf
+
+	g_sPlSelectedRows = AddRowToIndexList (g_sPlSelectedRows, iNext)
+	oTarget = colRows [IntToString (iNext)]
+	FocusPlaylistRow (oTarget)
+	sTitle = GetSignatureTitle (GetPlaylistRowSignature (oTarget))
+	sMsg = FormatString (msgPlSelectedMany, sTitle, IntToString (CountIndexList (g_sPlSelectedRows)))
+	SayMessage (OT_STATUS, sMsg)
+	BrailleMessage (sMsg)
+EndFunction
+
+Script VlcPlaylistSelectUp ()
+	if UserBufferIsActive () || IsInMenu () || IsInQtEditableText () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	ExtendPlaylistSelection (FALSE)
+EndScript
+
+Script VlcPlaylistSelectDown ()
+	if UserBufferIsActive () || IsInMenu () || IsInQtEditableText () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	ExtendPlaylistSelection (TRUE)
+EndScript
+
+Script VlcPlaylistSelectAll ()
+	var
+		object oFocus,
+		object oTree,
+		collection colRows,
+		int iCount,
+		int i,
+		string sMsg
+
+	if UserBufferIsActive () || IsInMenu () || IsInQtEditableText () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	oFocus = GetFocusedUIAElement ()
+	oTree = GetTrackContainerForElement (oFocus)
+	if !oTree then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	colRows = GetPlaylistRows (oTree, oFocus)
+	iCount = CollectionItemCount (colRows)
+	if iCount == 0 then
+		SayMessage (OT_STATUS, msgPlEmpty)
+		return
+	endIf
+
+	g_sPlSelectedRows = ""
+	i = 0
+	while i < iCount
+		g_sPlSelectedRows = AddRowToIndexList (g_sPlSelectedRows, i)
+		i = i + 1
+	endWhile
+	g_iPlSelectionAnchor = 0
+	sMsg = FormatString (msgPlSelectedAll, IntToString (iCount))
+	SayMessage (OT_STATUS, sMsg)
+	BrailleMessage (sMsg)
+EndScript
+
+Script VlcPlaylistCut ()
+	if UserBufferIsActive () || IsInMenu () || IsInQtEditableText () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	if !TryCutPlaylistTracks (TRUE) then
+		TypeCurrentScriptKey ()
+	endIf
+EndScript
+
+Void Function SchedulePlaylistPaste (int bPlaceAfter, int bExplicitKey)
+	var
+		object oFocus,
+		object oTree
+
+	if UserBufferIsActive () || IsInMenu () || IsInQtEditableText () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	oFocus = GetFocusedUIAElement ()
+	if IsInSourcesSidebar (oFocus) then
+		if bExplicitKey || g_iPlCutCount > 0 then
+			SayMessage (OT_STATUS, msgPlMoveToTracksPaste)
+			return
+		endIf
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	oTree = GetTrackContainerForElement (oFocus)
+	if !oTree then
+		if bExplicitKey && g_bAnchoredPlaylist then
+			SayMessage (OT_STATUS, msgPlFocusTracksFirst)
+			return
+		endIf
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	if g_iPlCutCount <= 0 then
+		if bExplicitKey then
+			SayMessage (OT_STATUS, msgPlNothingCut)
+			return
+		endIf
+		; Plain Ctrl+V with no tracks cut -> pass through to VLC's Open URL shortcut!
+		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	g_bPlPasteAfter = bPlaceAfter
+	if g_iPlPasteTimer then
+		UnscheduleFunction (g_iPlPasteTimer)
+	endIf
+	; Brief 300ms delay lets user lift fingers from Ctrl+Shift+V / Ctrl+Alt+V before mouse drag starts
+	g_iPlPasteTimer = ScheduleFunction ("ExecutePlaylistPasteDelayed", 3)
+EndFunction
+
+Script VlcPlaylistPasteSmart ()
+	SchedulePlaylistPaste (FALSE, FALSE)
+EndScript
+
+Script VlcPlaylistPasteBefore ()
+	SchedulePlaylistPaste (FALSE, TRUE)
+EndScript
+
+Script VlcPlaylistPasteAfter ()
+	SchedulePlaylistPaste (TRUE, TRUE)
 EndScript
 
 Script TogglePlaylist ()
@@ -3372,6 +5036,24 @@ Script LeaveMenu ()
 
 	if UserBufferIsActive () then
 		UserBufferDeactivate ()
+		return
+	endIf
+
+	if g_iPlCutCount > 0 then
+		g_sPlCutRows = ""
+		g_colPlCutSigs = new collection
+		g_colPlCutIdx = new collection
+		g_iPlCutCount = 0
+		SayMessage (OT_STATUS, msgPlCutCancelled)
+		BrailleMessage (msgPlCutCancelled)
+		return
+	endIf
+
+	if CountIndexList (g_sPlSelectedRows) > 0 && GetTrackContainerForElement (GetFocusedUIAElement ()) then
+		g_sPlSelectedRows = ""
+		g_iPlSelectionAnchor = -1
+		SayMessage (OT_STATUS, msgPlSelectionCleared)
+		BrailleMessage (msgPlSelectionCleared)
 		return
 	endIf
 
@@ -3973,7 +5655,14 @@ Script VlcCut ()
 		object oEdit,
 		string sOldVal
 
-	if UserBufferIsActive () || !IsInQtEditableText () then
+	if UserBufferIsActive () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	if !IsInQtEditableText () then
+		if TryCutPlaylistTracks (FALSE) then
+			return
+		endIf
 		TypeCurrentScriptKey ()
 		return
 	endIf
@@ -4018,8 +5707,11 @@ Script VlcDiagnostics ()
 		handle hFg,
 		object oMain,
 		object oFocus,
+		object oTree,
+		object oRes,
 		object oVol,
 		collection colCtrls,
+		collection colRows,
 		string sMsg
 
 	hFg = GetForegroundWindow ()
@@ -4031,9 +5723,20 @@ Script VlcDiagnostics ()
 	sMsg = sMsg + "; InMenu=" + IntToString (IsInMenu ())
 	sMsg = sMsg + "; InMainPlay=" + IntToString (IsVlcMainPlaybackWindow ())
 	if oFocus then
-		sMsg = sMsg + "; FocusType=" + IntToString (oFocus.ControlType)
+		sMsg = sMsg + "; FocusType=" + IntToString (oFocus.ControlType) + "; FocusName=" + oFocus.Name
 	else
 		sMsg = sMsg + "; FocusType=none"
+	endIf
+	oTree = GetTrackContainerForElement (oFocus)
+	if oTree then
+		oRes = ResolveFocusedPlaylistItem (oTree, oFocus)
+		colRows = GetPlaylistRows (oTree, oRes)
+		sMsg = sMsg + "; PlRows=" + IntToString (CollectionItemCount (colRows))
+		if oRes then
+			sMsg = sMsg + "; PlRes=" + oRes.Name + " (idx=" + IntToString (GetPlaylistRowIndex (colRows, oRes)) + ", cells=" + IntToString (GetPlaylistRowCellCount (oRes)) + ", sig=" + GetPlaylistRowSignature (oRes) + ")"
+		else
+			sMsg = sMsg + "; PlRes=none"
+		endIf
 	endIf
 	if oMain then
 		colCtrls = GetPlaybackControls (oMain)

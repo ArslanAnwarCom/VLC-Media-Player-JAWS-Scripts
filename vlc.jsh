@@ -6,7 +6,7 @@
 
 Const
 	; Script version / revision announced on JAWSKey+Q
-	VLC_SCRIPT_REVISION = "1.0.9",
+	VLC_SCRIPT_REVISION = "1.1.0",
 
 	; Win32 WS_CAPTION style bitmask for fullscreen window detection
 	VLC_WS_CAPTION = 0x00C00000,
@@ -111,6 +111,17 @@ Globals
 	int g_iMuteTimer,
 	int g_iPlaylistTimer,
 	int g_iFullscreenTimer,
+	int g_iPlPasteTimer,
+
+	; Accessible playlist multi-selection & Cut/Paste drag-and-drop state
+	string g_sPlSelectedRows,
+	int g_iPlSelectionAnchor,
+	string g_sPlCutRows,
+	collection g_colPlCutSigs,
+	collection g_colPlCutIdx,
+	int g_iPlCutCount,
+	int g_bPlPasteAfter,
+	int g_iPlDragToggleOffset,
 
 	; Qt5 Editable Text virtual caret & selection state
 	int g_iFakeCaret,

@@ -52,6 +52,16 @@ Control+L=TogglePlaylist
 Control+Tab=PushToFront
 Escape=LeaveMenu
 
+; Accessible Playlist multi-selection & Cut/Paste reordering
+Control+Space=VlcPlaylistToggleSelect
+Shift+UpArrow=VlcPlaylistSelectUp
+Shift+DownArrow=VlcPlaylistSelectDown
+Control+A=VlcPlaylistSelectAll
+Control+Shift+X=VlcPlaylistCut
+Control+V=VlcPlaylistPasteSmart
+Control+Shift+V=VlcPlaylistPasteBefore
+Control+Alt+V=VlcPlaylistPasteAfter
+
 ; Qt5 Editable Text navigation & selection support
 Home=VlcHome
 Shift+Home=VlcSelectHome

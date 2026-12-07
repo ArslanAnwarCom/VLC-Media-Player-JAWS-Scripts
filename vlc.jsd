@@ -66,6 +66,31 @@
 :Synopsis Toggles VLC Playlist view (Control+L) and announces Playlist opened or closed.
 :Description Sends Control+L to VLC, announces whether the Playlist opened or closed, and ensures keyboard focus enters the Playlist controls when opened.
 
+:script VlcPlaylistToggleSelect
+:Synopsis Toggles selection on the focused track in VLC's playlist (Control+Space).
+:Description Selects or unselects the currently focused playlist track without pausing playback.
+
+:script VlcPlaylistSelectUp
+:Synopsis Extends playlist selection to the previous track (Shift+UpArrow).
+
+:script VlcPlaylistSelectDown
+:Synopsis Extends playlist selection to the next track (Shift+DownArrow).
+
+:script VlcPlaylistSelectAll
+:Synopsis Selects all tracks in VLC's playlist (Control+A).
+
+:script VlcPlaylistCut
+:Synopsis Cuts selected playlist track(s) for moving (Control+Shift+X or Control+X).
+
+:script VlcPlaylistPasteSmart
+:Synopsis Moves cut playlist tracks above the focused track (passes Control+V to VLC Open URL when nothing is cut).
+
+:script VlcPlaylistPasteBefore
+:Synopsis Moves cut playlist track(s) above the focused track (Control+Shift+V).
+
+:script VlcPlaylistPasteAfter
+:Synopsis Moves cut playlist track(s) below the focused track (Control+Alt+V).
+
 :script LeaveMenu
 :Synopsis Escapes a stuck VLC menu and restores focus.
 :Description Sends Escape to VLC; if a Qt5 menu item retains focus after closing, restores focus to the parent menu item or the main playback window.

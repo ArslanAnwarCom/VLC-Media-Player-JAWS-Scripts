@@ -23,7 +23,8 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
   - Recovers focus cleanly with `Escape` if a Qt5 menu item remains stuck.
   - Strips raw HTML/style markup from Qt5 tooltips and descriptions.
 - **Playlist, Media Information & Qt5 Controls:**
-  - Toggling the anchored playlist with `Control+L` announces `Playlist opened` / `Playlist closed` and switches cleanly to native playlist navigation (`Tab`/`Shift+Tab` move through the playlist controls and list instead of main playback controls).
+  - Toggling the anchored playlist with `Control+L` announces `Playlist` / `Playlist closed`, focuses directly on the tracks list, and always speaks each track's **Title and Duration** (plus `selected` / `cut` state).
+  - Accessible Playlist multi-selection and drag-and-drop reordering (`Control+Space`, `Control+Up`/`Down`, `Shift+Up`/`Down`, `Control+A`, `Control+X`/`Control+Shift+X`, `Control+Shift+V`/`Control+V` above, `Control+Alt+V` below) without changing volume, pausing playback, or accidentally playing moved tracks.
   - Scrolls and selects playlist items cleanly with `Up`/`Down Arrow`.
   - Prevents `Tab`/`Shift+Tab` from getting trapped at the end of multiline fields in the Media Information dialog and reads preceding labels for unnamed fields.
   - Announces spin button values on focus and value change.
@@ -50,11 +51,27 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 | `=` | Reset playback speed to normal and announce `Normal speed: 1.00x` |
 | `Control+L` | Toggle the anchored Playlist view (`Playlist opened` / `Playlist closed`) and enable native playlist navigation |
 | `Control+Tab` | Bring layered VLC dialogs/panels or the anchored playlist to the front |
-| `Escape` | Exit full screen (`Exited full screen`), or leave a stuck Qt5 menu and return focus |
+| `Escape` | Cancel a pending playlist cut or clear playlist selection, exit full screen (`Exited full screen`), or leave a stuck Qt5 menu and return focus |
 | `JAWSKey+Shift+V` | Toggle elapsed time and volume announcements on or off |
 | `JAWSKey+Q` | Announce the installed VLC script version/revision |
 | `JAWSKey+H` | Open the hotkey list in the JAWS Virtual Viewer |
 | `JAWSKey+F1` | Speak screen-sensitive help for the current VLC view |
+
+### Playlist Multi-Selection & Accessible Reordering Shortcuts
+
+When focused in VLC's Playlist tracks list (docked or undocked), JAWS announces each track's **Title and Duration** (plus `selected` / `cut` state) and provides File-Explorer-style selection and accessible drag-and-drop reordering:
+
+| Shortcut (in Playlist Tracks) | Action |
+| :--- | :--- |
+| `Up` / `Down Arrow` | Move through playlist tracks (announces `Title, Duration`) without clearing selection |
+| `Control+Up` / `Control+Down` | Move through playlist tracks without changing volume and without clearing selection |
+| `Control+Space` | Select or unselect the focused track (`Selected <title>, N items selected` / `Unselected <title>`) without pausing playback |
+| `Shift+Up` / `Shift+Down` | Extend selection to the previous or next track |
+| `Control+A` | Select all tracks in the playlist |
+| `Control+X` or `Control+Shift+X` | Cut selected track(s) (or focused track) for moving (`Cut ..., ready to move`) |
+| `Control+Shift+V` (or `Control+V` when tracks are cut) | Move cut track(s) **above** the focused track (`Moved ... above <target>`); plain `Control+V` still opens VLC's Open URL dialog when nothing is cut |
+| `Control+Alt+V` | Move cut track(s) **below** the focused track (`Moved ... below <target>`) |
+| `Escape` | Cancel pending cut (`Cut cancelled`) or clear playlist selection (`Selection cleared`) |
 
 ## Installation
 
