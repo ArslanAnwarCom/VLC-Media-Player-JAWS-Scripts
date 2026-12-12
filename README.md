@@ -1,6 +1,6 @@
 # VLC Media Player JAWS Scripts
 
-Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, ported from the [VLC NVDA Add-on](https://github.com/javidominguez/VLC) by Javi Dominguez and enhanced with 3-state loop, mute, recording, and playback speed announcements.
+Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, featuring 3-state loop, mute, recording, playback speed, time announcements, and accessible playlist reordering.
 
 ## Requirements
 
@@ -93,7 +93,6 @@ When focused in VLC's Playlist tracks list (docked or undocked), JAWS announces 
    *(Replace `enu` with your JAWS language folder if you use a non-English JAWS installation.)*
 2. Open VLC Media Player, press `JAWSKey+0` to open `vlc.jss` in JAWS Script Manager, and press `Control+S` to compile `vlc.jsb` for your JAWS version.
 
-## Credits & License
+## License
 
-- Ported from the [VLC NVDA Add-on](https://github.com/javidominguez/VLC) originally created by Javi Dominguez.
-- Covered by the **GNU General Public License**.
+Covered by the **GNU General Public License**.

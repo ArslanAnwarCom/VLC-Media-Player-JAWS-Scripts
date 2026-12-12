@@ -1,6 +1,6 @@
 ; =============================================================================
 ; VLC Media Player 3.x JAWS Scripts - Header File (vlc.jsh)
-; Ported from the NVDA VLC Add-on (by Javi Dominguez) with recording and
+; Accessibility enhancements with 3-state loop, mute, recording, and
 ; playback speed announcements.
 ; =============================================================================
 

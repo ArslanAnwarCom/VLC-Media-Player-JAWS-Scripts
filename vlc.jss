@@ -1,7 +1,7 @@
 ; =============================================================================
 ; VLC Media Player 3.x JAWS Scripts (vlc.jss)
 ;
-; Complete JAWS port of the VLC NVDA Add-on (by Javi Dominguez), including:
+; Accessibility scripts for VLC Media Player 3.x, including:
 ;   1. Playback controls Tab / Shift+Tab navigation & Enter activation
 ;   2. Status bar readout (track title, elapsed/total time, playing, modes)
 ;   3. Seeking elapsed time announcements (all VLC seek keystrokes)
