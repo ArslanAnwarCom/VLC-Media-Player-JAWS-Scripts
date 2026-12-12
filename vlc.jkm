@@ -12,6 +12,8 @@ JAWSKey+F5=ControlPaneToForeground
 ; Status bar & playback info
 i=ReadStatusBar
 JAWSKey+PageDown=ReadStatusBar
+t=VlcTimeLayer
+e=VlcElapsedTime
 
 ; Repeat, Shuffle, Mute, Stop, Full Screen, and Recording
 l=ToggleRepeat

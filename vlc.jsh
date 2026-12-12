@@ -6,7 +6,7 @@
 
 Const
 	; Script version / revision announced on JAWSKey+Q
-	VLC_SCRIPT_REVISION = "1.1.0",
+	VLC_SCRIPT_REVISION = "1.1.1",
 
 	; Win32 WS_CAPTION style bitmask for fullscreen window detection
 	VLC_WS_CAPTION = 0x00C00000,
@@ -100,6 +100,7 @@ Globals
 	string g_sLastSpeed,
 	int g_bReportTimeAndVolume,
 	string g_sLastSpinValue,
+	int g_iTimeLayerUntilTick,
 
 	; Scheduled callback handles
 	int g_iSeekTimer,

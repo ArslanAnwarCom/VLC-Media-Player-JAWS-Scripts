@@ -18,6 +18,14 @@
 :Synopsis Reads current VLC playback information from the status bar.
 :Description Announces the current track title, elapsed time of total time in human-readable format, whether playback is active, and any checked playback modes (such as Repeat or Shuffle).
 
+:script VlcTimeLayer
+:Synopsis Enters time announcement mode (or announces total time when pressed twice).
+:Description Announces Command started and waits up to 3 seconds for E (elapsed time), R (remaining time), or T (total time).
+
+:script VlcElapsedTime
+:Synopsis Announces elapsed time when pressed after T; otherwise passes E to VLC.
+:Description Announces the current elapsed time in human-readable format when time mode is active.
+
 :script ToggleRepeat
 :Synopsis Toggles VLC Repeat mode and announces its state.
 :Description Sends the Repeat shortcut (L) to VLC and announces whether Repeat mode is checked or unchecked.

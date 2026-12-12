@@ -1749,6 +1749,157 @@ Void Function SayElapsedTimeNow ()
 	endIf
 EndFunction
 
+Int Function IsTimeLayerActive ()
+	var
+		int iNow,
+		int iDiff
+
+	if g_iTimeLayerUntilTick == 0 then
+		return FALSE
+	endIf
+	iNow = GetTickCount ()
+	iDiff = g_iTimeLayerUntilTick - iNow
+	if iDiff > 0 && iDiff <= 3500 then
+		return TRUE
+	endIf
+	g_iTimeLayerUntilTick = 0
+	return FALSE
+EndFunction
+
+Int Function ParseTimeToSeconds (string sRawTime)
+	var
+		string sClean,
+		int iSegments,
+		string sH,
+		string sM,
+		string sS
+
+	sClean = TrimString (sRawTime)
+	if StringLeft (sClean, 1) == "-" then
+		sClean = TrimString (StringChopLeft (sClean, 1))
+	endIf
+	if StringIsBlank (sClean) then
+		return -1
+	endIf
+
+	iSegments = StringSegmentCount (sClean, ":")
+	if iSegments == 3 then
+		sH = TrimString (StringSegment (sClean, ":", 1))
+		sM = TrimString (StringSegment (sClean, ":", 2))
+		sS = TrimString (StringSegment (sClean, ":", 3))
+		if !IsDigitsOnly (sH) || !IsDigitsOnly (sM) || !IsDigitsOnly (sS) then
+			return -1
+		endIf
+		return (StringToInt (sH) * 3600) + (StringToInt (sM) * 60) + StringToInt (sS)
+	elif iSegments == 2 then
+		sM = TrimString (StringSegment (sClean, ":", 1))
+		sS = TrimString (StringSegment (sClean, ":", 2))
+		if !IsDigitsOnly (sM) || !IsDigitsOnly (sS) then
+			return -1
+		endIf
+		return (StringToInt (sM) * 60) + StringToInt (sS)
+	endIf
+	return -1
+EndFunction
+
+String Function FormatSecondsToTimeStr (int iTotalSeconds)
+	var
+		int iSecTotal,
+		int iHours,
+		int iRem,
+		int iMinutes,
+		int iSeconds,
+		string sMin,
+		string sSec
+
+	iSecTotal = iTotalSeconds
+	if iSecTotal < 0 then
+		iSecTotal = 0
+	endIf
+	iHours = iSecTotal / 3600
+	iRem = iSecTotal % 3600
+	iMinutes = iRem / 60
+	iSeconds = iRem % 60
+
+	if iSeconds < 10 then
+		sSec = "0" + IntToString (iSeconds)
+	else
+		sSec = IntToString (iSeconds)
+	endIf
+
+	if iHours > 0 then
+		if iMinutes < 10 then
+			sMin = "0" + IntToString (iMinutes)
+		else
+			sMin = IntToString (iMinutes)
+		endIf
+		return IntToString (iHours) + ":" + sMin + ":" + sSec
+	endIf
+	return IntToString (iMinutes) + ":" + sSec
+EndFunction
+
+Void Function SayTimePart (string sKind)
+	var
+		handle hMain,
+		object oMain,
+		string sTitle,
+		string sRaw,
+		string sElapsedRaw,
+		string sTotalRaw,
+		int iElapsed,
+		int iTotal,
+		int iRemaining,
+		string sSpoken
+
+	hMain = GetVlcMainWindowHandle ()
+	if !hMain then
+		SayMessage (OT_ERROR, msgNotInMainWindow)
+		return
+	endIf
+	oMain = GetUIAElementForHandle (hMain)
+
+	sTitle = GetStatusBarTitle (oMain)
+	if StringIsBlank (sTitle) then
+		SayMessage (OT_STATUS, msgEmpty)
+		BrailleMessage (msgEmpty)
+		return
+	endIf
+
+	sRaw = GetStatusBarTimeRaw (oMain)
+	if StringIsBlank (sRaw) || !StringContains (sRaw, "/") then
+		SayMessage (OT_STATUS, msgTimeNotAvailable)
+		BrailleMessage (msgTimeNotAvailable)
+		return
+	endIf
+
+	sElapsedRaw = StringSegment (sRaw, "/", 1)
+	sTotalRaw = StringSegment (sRaw, "/", 2)
+	sSpoken = ""
+	if sKind == "elapsed" then
+		sSpoken = ComposeTime (sElapsedRaw)
+	elif sKind == "total" then
+		sSpoken = ComposeTime (sTotalRaw)
+	elif sKind == "remaining" then
+		iElapsed = ParseTimeToSeconds (sElapsedRaw)
+		iTotal = ParseTimeToSeconds (sTotalRaw)
+		if iElapsed >= 0 && iTotal >= 0 then
+			iRemaining = iTotal - iElapsed
+			if iRemaining < 0 then
+				iRemaining = 0
+			endIf
+			sSpoken = ComposeTime (FormatSecondsToTimeStr (iRemaining))
+		endIf
+	endIf
+
+	if !StringIsBlank (sSpoken) then
+		SayMessage (OT_STATUS, sSpoken)
+		BrailleMessage (sSpoken)
+	else
+		SayMessage (OT_STATUS, msgTimeNotAvailable)
+		BrailleMessage (msgTimeNotAvailable)
+	endIf
+EndFunction
+
 Object Function GetMuteButton (object oMain)
 	var
 		object oToolPane,
@@ -4495,6 +4646,33 @@ Script ToggleRepeat ()
 	AdvanceAndSpeakLoop (bBeforeChecked, bHasBefore)
 EndScript
 
+Script VlcTimeLayer ()
+	if !IsVlcFullscreen () && !IsVlcMainPlaybackWindow () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	if IsTimeLayerActive () then
+		g_iTimeLayerUntilTick = 0
+		SayTimePart ("total")
+		return
+	endIf
+	g_iTimeLayerUntilTick = GetTickCount () + 3000
+	SayMessage (OT_STATUS, msgTimeLayerStarted)
+EndScript
+
+Script VlcElapsedTime ()
+	if !IsVlcFullscreen () && !IsVlcMainPlaybackWindow () then
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	if IsTimeLayerActive () then
+		g_iTimeLayerUntilTick = 0
+		SayTimePart ("elapsed")
+		return
+	endIf
+	TypeCurrentScriptKey ()
+EndScript
+
 Script ToggleShuffle ()
 	var
 		handle hMain,
@@ -4507,6 +4685,12 @@ Script ToggleShuffle ()
 
 	if !IsVlcFullscreen () && !IsVlcMainPlaybackWindow () then
 		TypeCurrentScriptKey ()
+		return
+	endIf
+
+	if IsTimeLayerActive () then
+		g_iTimeLayerUntilTick = 0
+		SayTimePart ("remaining")
 		return
 	endIf
 
@@ -5036,6 +5220,11 @@ Script LeaveMenu ()
 
 	if UserBufferIsActive () then
 		UserBufferDeactivate ()
+		return
+	endIf
+
+	if IsTimeLayerActive () then
+		g_iTimeLayerUntilTick = 0
 		return
 	endIf
 
@@ -5766,6 +5955,11 @@ EndScript
 Script ScreenSensitiveHelp ()
 	if UserBufferIsActive () then
 		UserBufferDeactivate ()
+		return
+	endIf
+
+	if IsTimeLayerActive () then
+		g_iTimeLayerUntilTick = 0
 		return
 	endIf
 	if IsInMediaInfoEdit () then

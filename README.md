@@ -39,6 +39,9 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, po
 | `Enter` | Activate the currently selected playback control |
 | `JAWSKey+F5` | Restore focus to the playback controls pane |
 | `I` or `JAWSKey+PageDown` | Read playback status (track title, elapsed/total time, playing, recording, muted, modes) |
+| `T` then `E` | Enter time mode (`Command started`) and announce **elapsed time** |
+| `T` then `R` | Enter time mode (`Command started`) and announce **remaining time** |
+| `T` then `T` | Enter time mode (`Command started`) and announce **total time** |
 | `Left` / `Right Arrow` (plain, `Shift`, `Control`, `Alt`, `Control+Alt`) | Seek backward / forward and announce elapsed time |
 | `Up` / `Down Arrow`, `Control+Up` / `Down Arrow` | Adjust volume and announce the new volume level |
 | `M` | Toggle Mute (`Muted` / `Unmuted`) |

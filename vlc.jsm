@@ -37,6 +37,14 @@ Record
 %1 of %2
 @@
 
+@msgTimeNotAvailable
+Time not available
+@@
+
+@msgTimeLayerStarted
+Command started
+@@
+
 @msgHoursPlural
 %1 hours 
 @@
@@ -315,6 +323,9 @@ Escape: Exit full screen mode, or leave a stuck menu and return focus to parent 
 
 Playback Status and Controls:
 I (or JAWSKey+PageDown): Read status bar information (track title, elapsed and total time, playing state, recording, muted, and active modes).
+T then E: Enter time mode and announce elapsed time.
+T then R: Enter time mode and announce remaining time.
+T then T: Enter time mode and announce total time.
 S: Stop playback (Stopped or Already stopped).
 F / F11: Toggle full screen mode (Full Screen is shown, Exited full screen, or Full screen not available).
 L: Cycle Loop mode (Loop all, Loop one, No loop).
