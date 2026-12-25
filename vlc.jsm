@@ -309,6 +309,30 @@ Not in VLC main playback window
 No layered dialog or anchored playlist found
 @@
 
+@msgGoToHours
+Hours
+@@
+
+@msgGoToMinutes
+Minutes
+@@
+
+@msgGoToSeconds
+Seconds
+@@
+
+@msgGoToPartValue
+%1 %2
+@@
+
+@msgGoToCurrentTime
+Current time: %1
+@@
+
+@msgGoToMaximum
+Maximum %1
+@@
+
 @msgVlcHotKeyHelp
 VLC Media Player JAWS Script Hotkeys:
 
@@ -347,6 +371,17 @@ Control+Shift+V (or Control+V when tracks are cut): Move cut track(s) above the 
 Control+Alt+V: Move cut track(s) below the focused track.
 Escape: Cancel a pending cut or clear selection.
 
+Go to Time dialog (Control+T), in the time field:
+0 to 9: Type the hours, minutes, or seconds. The next part is selected automatically after two digits.
+Tab / Shift+Tab: Move to the next or previous part, or leave the time field.
+Left/Right Arrow (and Control+Left/Right Arrow): Move to the previous or next part.
+Home / End: Move to the hours or the seconds.
+Up/Down Arrow (and Control+Up/Down Arrow): Change the current part by 1.
+PageUp/PageDown: Change the current part by 10.
+Backspace or Delete: Set the current part to 0.
+Space: Announce the whole time.
+Enter: Go to the time.
+
 Settings and Help:
 JAWSKey+Shift+V: Toggle announcing elapsed time and volume on or off (saved automatically).
 JAWSKey+Q: Announce the installed VLC script version/revision.
@@ -376,6 +411,11 @@ Type normally and use Left/Right Arrow, Control+Left/Right Arrow, Home, End, Shi
 @msgScreenSensitiveHelpMediaInfo
 You are in the VLC Media Information dialog.
 Use Tab and Shift+Tab to move cleanly across all metadata fields without getting trapped at the end of multiline fields.
+@@
+
+@msgScreenSensitiveHelpGoToTime
+You are in the VLC Go to Time dialog.
+Type the hours, minutes, and seconds, or change them with Up and Down Arrow, or PageUp and PageDown for steps of 10. Use Tab, Shift+Tab, or Left and Right Arrow to move between them, Backspace to set the current part to 0, and Space to hear the whole time. Press Enter to go to that time, or Escape to cancel.
 @@
 
 EndMessages

@@ -180,3 +180,19 @@
 
 :script ScreenSensitiveHelp
 :Synopsis Announces context-sensitive help for the current VLC window or control.
+
+:script VlcGoToDigit
+:Synopsis Types a digit of the hours, minutes, or seconds in VLC's Go to Time dialog.
+:Description In the Go to Time dialog (Control+T), types and announces a digit and moves to the next part when the current one is complete. Elsewhere, passes the digit to VLC.
+
+:script VlcGoToSpace
+:Synopsis Announces the whole time in VLC's Go to Time dialog.
+:Description In the time field of the Go to Time dialog (Control+T), announces the whole time. On the dialog's reset button, resets the time and announces it. Elsewhere, passes Space to VLC.
+
+:script VlcPageUp
+:Synopsis Increases the current part of the time by 10 in VLC's Go to Time dialog.
+:Description In the Go to Time dialog (Control+T), increases the hours, minutes, or seconds by 10. Elsewhere, performs standard JAWS Page Up.
+
+:script VlcPageDown
+:Synopsis Decreases the current part of the time by 10 in VLC's Go to Time dialog.
+:Description In the Go to Time dialog (Control+T), decreases the hours, minutes, or seconds by 10. Elsewhere, performs standard JAWS Page Down.

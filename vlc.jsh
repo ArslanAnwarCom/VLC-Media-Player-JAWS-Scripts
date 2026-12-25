@@ -6,7 +6,7 @@
 
 Const
 	; Script version / revision announced on JAWSKey+Q
-	VLC_SCRIPT_REVISION = "1.1.1",
+	VLC_SCRIPT_REVISION = "1.1.2",
 
 	; Win32 WS_CAPTION style bitmask for fullscreen window detection
 	VLC_WS_CAPTION = 0x00C00000,
@@ -67,6 +67,22 @@ Const
 	VLC_LOOP_NONE = 0,
 	VLC_LOOP_ALL  = 1,
 	VLC_LOOP_ONE  = 2,
+
+	; Parts of the Go to Time field
+	VLC_GOTO_HOURS   = 0,
+	VLC_GOTO_MINUTES = 1,
+	VLC_GOTO_SECONDS = 2,
+
+	; Key messages posted to the Go to Time dialog
+	VLC_WM_KEYDOWN = 0x0100,
+	VLC_WM_KEYUP   = 0x0101,
+	VLC_VK_TAB     = 0x09,
+	VLC_VK_HOME    = 0x24,
+	VLC_VK_DELETE  = 0x2E,
+	VLC_VK_NUMPAD0 = 0x60,
+	VLC_SC_TAB     = 0x0F,
+	VLC_SC_HOME    = 0x47,
+	VLC_SC_DELETE  = 0x53,
 
 	; Character classes for Qt editable text word navigation
 	VLC_ALPHANUM = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -129,4 +145,15 @@ Globals
 	int g_iStartSelection,
 	string g_sLastEditValue,
 	string g_sLastEditIdentity,
-	string g_sTypeBuffer
+	string g_sTypeBuffer,
+
+	; Go to Time dialog (Control+T): VLC exposes neither the name nor the value
+	; of its time field, so the script keeps the time itself
+	handle g_hGoToWnd,
+	int g_iGoToPart,
+	int g_iGoToHours,
+	int g_iGoToMinutes,
+	int g_iGoToSeconds,
+	int g_iGoToFirstDigit,
+	int g_bGoToChanged,
+	int g_iGoToTimer
