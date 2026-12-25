@@ -93,6 +93,10 @@ When focused in VLC's Playlist tracks list (docked or undocked), JAWS announces 
    *(Replace `enu` with your JAWS language folder if you use a non-English JAWS installation.)*
 2. Open VLC Media Player, press `JAWSKey+0` to open `vlc.jss` in JAWS Script Manager, and press `Control+S` to compile `vlc.jsb` for your JAWS version.
 
+## Related Project
+
+- **Using NVDA instead of JAWS?** Check out the companion [VLC Media Player NVDA Add-on](https://github.com/ArslanAnwarCom/VLC-Media-Player-NVDA-AddOn) with matching features and keyboard shortcuts.
+
 ## License
 
 Covered by the **GNU General Public License**.
