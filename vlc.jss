@@ -18,6 +18,7 @@
 ;  14. Playlist item scrolling/selection navigation
 ;  15. Qt5 Editable Text virtual caret, word, selection & Braille tracking
 ;  16. Persistent verbosity toggle (JAWSKey+Shift+V) & Hotkey/Screen Help
+;  17. Go to Time dialog (Ctrl+T) hours, minutes & seconds entry
 ; =============================================================================
 
 Include "hjconst.jsh"
@@ -1012,6 +1013,18 @@ Void Function AutoStartEvent ()
 	g_sLastEditIdentity = ""
 	g_sTypeBuffer = ""
 	g_hEventMainWnd = Null ()
+	; This event also runs when switching back to VLC: keep the time entered in
+	; a Go to Time dialog that is still open
+	if !g_hGoToWnd || !IsWindowVisible (g_hGoToWnd) then
+		g_hGoToWnd = Null ()
+		g_iGoToPart = VLC_GOTO_HOURS
+		g_iGoToHours = 0
+		g_iGoToMinutes = 0
+		g_iGoToSeconds = 0
+		g_iGoToFirstDigit = -1
+		g_bGoToChanged = FALSE
+	endIf
+	g_iGoToTimer = 0
 
 	g_bReportTimeAndVolume = IniReadInteger (VLC_CONFIG_SECTION, VLC_KEY_REPORT_TIME_VOL, TRUE, VLC_CONFIG_FILE)
 
@@ -4022,6 +4035,346 @@ Void Function QtMovePreviousWord (string sVal, int bSelection)
 EndFunction
 
 ; =============================================================================
+; SECTION 9B: Go to Time Dialog (Control+T)
+; VLC's time field exposes neither a name nor a value, and moving between its
+; hours, minutes and seconds fires no focus event. So the script keeps the time
+; itself, speaks it, and types it into VLC's field after every change.
+; =============================================================================
+
+Int Function IsGoToTimeElement (object oElem)
+	if !oElem || GetWindowClass (GetFocus ()) != VLC_CLASS_TOOL then
+		return FALSE
+	endIf
+	if oElem.ControlType != UIA_SpinnerControlTypeId && GetLegacyRole (oElem) != VLC_MSAA_ROLE_SPINBUTTON then
+		return FALSE
+	endIf
+	; Every other VLC spin box exposes its value
+	return StringIsBlank (GetElementValue (oElem))
+EndFunction
+
+Int Function IsGoToWindowFocused ()
+	; Runs on ordinary keys, so the cheap checks come first
+	if !g_hGoToWnd then
+		return FALSE
+	endIf
+	if g_hGoToWnd != GetFocus () then
+		return FALSE
+	endIf
+	if UserBufferIsActive () || IsInMenu () then
+		return FALSE
+	endIf
+	return TRUE
+EndFunction
+
+Int Function IsInGoToTimeField ()
+	if !IsGoToWindowFocused () then
+		return FALSE
+	endIf
+	return IsGoToTimeElement (GetFocusedUIAElement ())
+EndFunction
+
+Int Function IsGoToResetButton ()
+	var
+		object oFocus
+
+	if !IsGoToWindowFocused () then
+		return FALSE
+	endIf
+	oFocus = GetFocusedUIAElement ()
+	if !oFocus then
+		return FALSE
+	endIf
+	if oFocus.ControlType != UIA_ButtonControlTypeId && GetLegacyRole (oFocus) != VLC_MSAA_ROLE_PUSHBUTTON then
+		return FALSE
+	endIf
+	; Only the reset button, which has just an icon, has a tooltip
+	return !StringIsBlank (GetElementDescription (oFocus))
+EndFunction
+
+Int Function GetPlaybackSeconds ()
+	var
+		handle hMain,
+		string sRaw,
+		string sElapsed,
+		int iSeconds,
+		int iTotal
+
+	hMain = GetVlcMainWindowHandle ()
+	if !hMain then
+		hMain = g_hMainWndCache
+	endIf
+	if !hMain then
+		return 0
+	endIf
+	sRaw = GetStatusBarTimeRaw (GetUIAElementForHandle (hMain))
+	if !StringContains (sRaw, "/") then
+		return 0
+	endIf
+	sElapsed = TrimString (StringSegment (sRaw, "/", 1))
+	iSeconds = ParseTimeToSeconds (sElapsed)
+	if iSeconds < 0 then
+		return 0
+	endIf
+	if StringLeft (sElapsed, 1) == "-" then
+		; VLC is showing the remaining time instead of the elapsed time
+		iTotal = ParseTimeToSeconds (StringSegment (sRaw, "/", 2))
+		if iTotal < 0 then
+			return 0
+		endIf
+		iSeconds = iTotal - iSeconds
+	endIf
+	if iSeconds < 0 then
+		return 0
+	endIf
+	if iSeconds > 86399 then
+		return 86399
+	endIf
+	return iSeconds
+EndFunction
+
+Void Function GoToSetTime (int iTotalSeconds)
+	g_iGoToHours = iTotalSeconds / 3600
+	g_iGoToMinutes = (iTotalSeconds % 3600) / 60
+	g_iGoToSeconds = iTotalSeconds % 60
+	g_iGoToPart = VLC_GOTO_HOURS
+	g_iGoToFirstDigit = -1
+	g_bGoToChanged = FALSE
+EndFunction
+
+Void Function GoToInit ()
+	g_hGoToWnd = GetFocus ()
+	GoToSetTime (GetPlaybackSeconds ())
+EndFunction
+
+Int Function GoToGetValue ()
+	if g_iGoToPart == VLC_GOTO_HOURS then
+		return g_iGoToHours
+	elif g_iGoToPart == VLC_GOTO_MINUTES then
+		return g_iGoToMinutes
+	endIf
+	return g_iGoToSeconds
+EndFunction
+
+Void Function GoToSetValue (int iValue)
+	if g_iGoToPart == VLC_GOTO_HOURS then
+		g_iGoToHours = iValue
+	elif g_iGoToPart == VLC_GOTO_MINUTES then
+		g_iGoToMinutes = iValue
+	else
+		g_iGoToSeconds = iValue
+	endIf
+EndFunction
+
+Int Function GoToGetMaximum ()
+	if g_iGoToPart == VLC_GOTO_HOURS then
+		return 23
+	endIf
+	return 59
+EndFunction
+
+String Function GoToTimeText ()
+	return ComposeTime (FormatSecondsToTimeStr (g_iGoToHours * 3600 + g_iGoToMinutes * 60 + g_iGoToSeconds))
+EndFunction
+
+String Function GoToPartText ()
+	var
+		string sPart
+
+	if g_iGoToPart == VLC_GOTO_HOURS then
+		sPart = msgGoToHours
+	elif g_iGoToPart == VLC_GOTO_MINUTES then
+		sPart = msgGoToMinutes
+	else
+		sPart = msgGoToSeconds
+	endIf
+	return FormatString (msgGoToPartValue, sPart, IntToString (GoToGetValue ()))
+EndFunction
+
+Void Function GoToSay (string sMsg)
+	SayMessage (OT_STATUS, sMsg)
+	BrailleMessage (sMsg)
+EndFunction
+
+Void Function GoToSayPart ()
+	GoToSay (GoToPartText ())
+EndFunction
+
+Void Function GoToPostKey (int iKey, int iScanCode, int bExtended)
+	var
+		int iInfo
+
+	; Posted straight to the dialog, not simulated with TypeKey: VLC then gets
+	; every key, in this order
+	iInfo = 1 + iScanCode * 65536
+	if bExtended then
+		iInfo = iInfo + 16777216
+	endIf
+	PostMessage (g_hGoToWnd, VLC_WM_KEYDOWN, iKey, iInfo)
+	; Bits 30 and 31, already down and being released
+	PostMessage (g_hGoToWnd, VLC_WM_KEYUP, iKey, iInfo - 1073741824)
+EndFunction
+
+Int Function GoToDigitScanCode (int iDigit)
+	; Number pad: 7 8 9 are 0x47 to 0x49, 4 5 6 are 0x4B to 0x4D, 1 2 3 are
+	; 0x4F to 0x51 and 0 is 0x52
+	if iDigit == 0 then
+		return 82
+	elif iDigit <= 3 then
+		return 78 + iDigit
+	elif iDigit <= 6 then
+		return 71 + iDigit
+	endIf
+	return 64 + iDigit
+EndFunction
+
+Void Function GoToPostTwoDigits (int iValue)
+	GoToPostKey (VLC_VK_NUMPAD0 + iValue / 10, GoToDigitScanCode (iValue / 10), FALSE)
+	GoToPostKey (VLC_VK_NUMPAD0 + iValue % 10, GoToDigitScanCode (iValue % 10), FALSE)
+EndFunction
+
+Void Function GoToTypeIntoVlc ()
+	; Home goes to the hours, and two Deletes clear them. VLC goes to the next
+	; part after every two digits. No Control or Shift: VLC ignores the digits
+	; if a modifier is lost or held.
+	g_bGoToChanged = TRUE
+	GoToPostKey (VLC_VK_HOME, VLC_SC_HOME, TRUE)
+	GoToPostKey (VLC_VK_DELETE, VLC_SC_DELETE, TRUE)
+	GoToPostKey (VLC_VK_DELETE, VLC_SC_DELETE, TRUE)
+	GoToPostTwoDigits (g_iGoToHours)
+	GoToPostTwoDigits (g_iGoToMinutes)
+	GoToPostTwoDigits (g_iGoToSeconds)
+EndFunction
+
+Void Function GoToConfirmTime ()
+	; Before Enter or Tab: repeats the time if the user has changed it, because
+	; VLC ignores what was typed while Control was held (Control+Up/Down Arrow)
+	if g_bGoToChanged then
+		GoToTypeIntoVlc ()
+	endIf
+EndFunction
+
+Void Function GoToConfirmTimeDelayed ()
+	var
+		int bControl,
+		int bShift,
+		int bToggle
+
+	g_iGoToTimer = 0
+	if !IsInGoToTimeField () then
+		return
+	endIf
+	GetKeyState ("Control", bControl, bToggle)
+	GetKeyState ("Shift", bShift, bToggle)
+	if bControl || bShift then
+		g_iGoToTimer = ScheduleFunction ("GoToConfirmTimeDelayed", VLC_DELAY_SHORT)
+		return
+	endIf
+	GoToConfirmTime ()
+EndFunction
+
+Void Function GoToTypeDigit (int iDigit)
+	var
+		int iValue,
+		int bComplete,
+		string sMsg
+
+	if g_iGoToFirstDigit < 0 then
+		iValue = iDigit
+		bComplete = (iDigit * 10 > GoToGetMaximum ())
+	else
+		iValue = g_iGoToFirstDigit * 10 + iDigit
+		if iValue > GoToGetMaximum () then
+			Beep ()
+			GoToSay (FormatString (msgGoToMaximum, IntToString (GoToGetMaximum ())))
+			return
+		endIf
+		bComplete = TRUE
+	endIf
+
+	GoToSetValue (iValue)
+	if bComplete then
+		g_iGoToFirstDigit = -1
+	else
+		g_iGoToFirstDigit = iDigit
+	endIf
+	GoToTypeIntoVlc ()
+
+	sMsg = IntToString (iDigit)
+	if bComplete then
+		if g_iGoToPart < VLC_GOTO_SECONDS then
+			g_iGoToPart = g_iGoToPart + 1
+			sMsg = sMsg + ", " + GoToPartText ()
+		else
+			sMsg = sMsg + ", " + GoToTimeText ()
+		endIf
+	endIf
+	GoToSay (sMsg)
+EndFunction
+
+Void Function GoToSelectPart (int iPart)
+	; Repeats the current part at the ends
+	g_iGoToFirstDigit = -1
+	if iPart >= VLC_GOTO_HOURS && iPart <= VLC_GOTO_SECONDS then
+		g_iGoToPart = iPart
+	endIf
+	GoToSayPart ()
+EndFunction
+
+Void Function GoToChangeValue (int iStep)
+	var
+		int iValue
+
+	g_iGoToFirstDigit = -1
+	iValue = GoToGetValue () + iStep
+	if iValue < 0 then
+		iValue = 0
+	elif iValue > GoToGetMaximum () then
+		iValue = GoToGetMaximum ()
+	endIf
+	GoToSetValue (iValue)
+	GoToTypeIntoVlc ()
+	GoToSay (IntToString (iValue))
+EndFunction
+
+Void Function GoToClearPart ()
+	g_iGoToFirstDigit = -1
+	GoToSetValue (0)
+	GoToTypeIntoVlc ()
+	GoToSayPart ()
+EndFunction
+
+Void Function GoToTab ()
+	if g_iGoToPart < VLC_GOTO_SECONDS then
+		GoToSelectPart (g_iGoToPart + 1)
+		return
+	endIf
+	; Leave the field: VLC itself has to go through hours, minutes and seconds
+	g_iGoToFirstDigit = -1
+	GoToConfirmTime ()
+	GoToPostKey (VLC_VK_HOME, VLC_SC_HOME, TRUE)
+	GoToPostKey (VLC_VK_TAB, VLC_SC_TAB, FALSE)
+	GoToPostKey (VLC_VK_TAB, VLC_SC_TAB, FALSE)
+	GoToPostKey (VLC_VK_TAB, VLC_SC_TAB, FALSE)
+EndFunction
+
+Void Function GoToShiftTab ()
+	if g_iGoToPart > VLC_GOTO_HOURS then
+		GoToSelectPart (g_iGoToPart - 1)
+		return
+	endIf
+	; Leave the field from the hours, the first part for VLC as well
+	g_iGoToFirstDigit = -1
+	GoToPostKey (VLC_VK_HOME, VLC_SC_HOME, TRUE)
+	TypeCurrentScriptKey ()
+EndFunction
+
+Void Function GoToResetPressed ()
+	; The reset button's key has been passed to VLC, which sets its field to 0
+	GoToSetTime (0)
+	GoToSay (GoToTimeText ())
+EndFunction
+
+; =============================================================================
 ; SECTION 10: Core JAWS Events (Focus, Value Change, Key Pressed, Object Text)
 ; =============================================================================
 
@@ -4037,7 +4390,16 @@ Void Function FocusChangedEventEx (handle hwndFocus, int nObject, int nChild, ha
 		string sVal,
 		int iType,
 		int iRole,
-		int iState
+		int iState,
+		int bNewGoTo
+
+	; Forget the Go to Time dialog once it is closed, so that it starts from the
+	; playback time next time. While it is still open, keep the entered time.
+	if g_hGoToWnd && hwndFocus != g_hGoToWnd then
+		if !IsWindowVisible (g_hGoToWnd) then
+			g_hGoToWnd = Null ()
+		endIf
+	endIf
 
 	; Keep UIA listeners attached to the active VLC main window
 	AttachVlcUIAEvents ()
@@ -4148,6 +4510,29 @@ Void Function FocusChangedEventEx (handle hwndFocus, int nObject, int nChild, ha
 			endIf
 		endIf
 
+		; 4c) Go to Time dialog -> speak the time kept by the script, and name the reset button
+		if IsGoToTimeElement (oFocus) then
+			bNewGoTo = (g_hGoToWnd != GetFocus ())
+			if bNewGoTo then
+				GoToInit ()
+			endIf
+			g_sLastSpinValue = ""
+			FocusChangedEventEx (hwndFocus, nObject, nChild, hwndPrevFocus, nPrevObject, nPrevChild, nChangeDepth)
+			GoToSayPart ()
+			if bNewGoTo then
+				sVal = FormatString (msgGoToCurrentTime, GoToTimeText ())
+				SayMessage (OT_STATUS, sVal)
+				BrailleMessage (GoToPartText () + "; " + sVal)
+			endIf
+			return
+		endIf
+		if IsGoToResetButton () then
+			sDesc = TrimString (GetElementDescription (oFocus) + " " + oFocus.LocalizedControlType)
+			SayMessage (OT_CONTROL_NAME, sDesc)
+			BrailleMessage (sDesc)
+			return
+		endIf
+
 		; 5) Spin button focus -> announce value immediately
 		if iType == UIA_SpinnerControlTypeId || iRole == VLC_MSAA_ROLE_SPINBUTTON then
 			sVal = GetElementValue (oFocus)
@@ -4256,6 +4641,11 @@ Void Function ValueChangedEvent (handle hwnd, int objId, int childId, int nObjTy
 		object oFocus,
 		string sVal
 
+	; Changes in the Go to Time field are announced by the scripts
+	if IsInGoToTimeField () then
+		return
+	endIf
+
 	; Announce spin button value changes cleanly
 	if bIsFocusObject then
 		if nObjType == WT_SPINBOX then
@@ -4281,12 +4671,12 @@ Void Function ValueChangedEvent (handle hwnd, int objId, int childId, int nObjTy
 	ValueChangedEvent (hwnd, objId, childId, nObjType, sObjName, sObjValue, bIsFocusObject)
 EndFunction
 
-Void Function KeyPressedEvent (int nKey, string strKeyName, int nIsBrailleKey, int nIsScriptKey)
+Void Function TrackQtTypedKey (string strKeyName)
 	var
 		object oEdit
 
 	; Track typed characters inside Qt5 editable text controls so fake caret stays synced
-	if !nIsScriptKey && IsInQtEditableText () then
+	if IsInQtEditableText () then
 		if StringLength (strKeyName) == 1 then
 			oEdit = GetFocusedUIAElement ()
 			SyncQtEditState (oEdit)
@@ -4304,6 +4694,13 @@ Void Function KeyPressedEvent (int nKey, string strKeyName, int nIsBrailleKey, i
 			g_iFakeCaret = g_iFakeCaret + 1
 		endIf
 	endIf
+EndFunction
+
+Void Function KeyPressedEvent (int nKey, string strKeyName, int nIsBrailleKey, int nIsScriptKey)
+	; Script keys that are typed into the control track it themselves
+	if !nIsScriptKey then
+		TrackQtTypedKey (strKeyName)
+	endIf
 
 	KeyPressedEvent (nKey, strKeyName, nIsBrailleKey, nIsScriptKey)
 EndFunction
@@ -4320,6 +4717,10 @@ Script MoveToNextPlaybackControl ()
 
 	if UserBufferIsActive () then
 		PerformScript Tab ()
+		return
+	endIf
+	if IsInGoToTimeField () then
+		GoToTab ()
 		return
 	endIf
 
@@ -4355,6 +4756,10 @@ Script MoveToPreviousPlaybackControl ()
 
 	if UserBufferIsActive () then
 		PerformScript ShiftTab ()
+		return
+	endIf
+	if IsInGoToTimeField () then
+		GoToShiftTab ()
 		return
 	endIf
 
@@ -4400,6 +4805,17 @@ Script ActivatePlaybackControl ()
 		int bFsBefore,
 		string sCtrlInfo
 
+	; Go to Time dialog
+	if IsInGoToTimeField () then
+		GoToConfirmTime ()
+		TypeCurrentScriptKey ()
+		return
+	endIf
+	if IsGoToResetButton () then
+		TypeCurrentScriptKey ()
+		GoToResetPressed ()
+		return
+	endIf
 	if UserBufferIsActive () || !IsVlcMainPlaybackWindow () then
 		TypeCurrentScriptKey ()
 		return
@@ -4898,6 +5314,19 @@ Script VlcVolumeKey ()
 	var
 		string sKey
 
+	if IsInGoToTimeField () then
+		if StringContains (StringLower (GetCurrentScriptKeyName ()), "down") then
+			GoToChangeValue (-1)
+		else
+			GoToChangeValue (1)
+		endIf
+		; Control is still held, so repeat the time once it is released
+		if g_iGoToTimer then
+			UnscheduleFunction (g_iGoToTimer)
+		endIf
+		g_iGoToTimer = ScheduleFunction ("GoToConfirmTimeDelayed", VLC_DELAY_SHORT)
+		return
+	endIf
 	if !UserBufferIsActive () && !IsInMenu () && !IsInQtEditableText () then
 		sKey = StringLower (GetCurrentScriptKeyName ())
 		if StringContains (sKey, "down") then
@@ -5317,6 +5746,10 @@ Script VlcUpArrow ()
 		PerformScript SayPriorLine ()
 		return
 	endIf
+	if IsInGoToTimeField () then
+		GoToChangeValue (1)
+		return
+	endIf
 	if IsInPlaylistItem () then
 		SelectPlaylistSibling (FALSE)
 		return
@@ -5337,6 +5770,10 @@ EndScript
 Script VlcDownArrow ()
 	if UserBufferIsActive () then
 		PerformScript SayNextLine ()
+		return
+	endIf
+	if IsInGoToTimeField () then
+		GoToChangeValue (-1)
 		return
 	endIf
 	if IsInPlaylistItem () then
@@ -5363,6 +5800,10 @@ Script VlcRightArrow ()
 
 	if UserBufferIsActive () then
 		PerformScript SayNextCharacter ()
+		return
+	endIf
+	if IsInGoToTimeField () then
+		GoToSelectPart (g_iGoToPart + 1)
 		return
 	endIf
 	if IsInQtEditableText () then
@@ -5395,6 +5836,10 @@ Script VlcLeftArrow ()
 
 	if UserBufferIsActive () then
 		PerformScript SayPriorCharacter ()
+		return
+	endIf
+	if IsInGoToTimeField () then
+		GoToSelectPart (g_iGoToPart - 1)
 		return
 	endIf
 	if IsInQtEditableText () then
@@ -5515,6 +5960,10 @@ Script VlcControlRightArrow ()
 		PerformScript SayNextWord ()
 		return
 	endIf
+	if IsInGoToTimeField () then
+		GoToSelectPart (g_iGoToPart + 1)
+		return
+	endIf
 	if IsInQtEditableText () then
 		oEdit = GetFocusedUIAElement ()
 		SyncQtEditState (oEdit)
@@ -5540,6 +5989,10 @@ Script VlcControlLeftArrow ()
 
 	if UserBufferIsActive () then
 		PerformScript SayPriorWord ()
+		return
+	endIf
+	if IsInGoToTimeField () then
+		GoToSelectPart (g_iGoToPart - 1)
 		return
 	endIf
 	if IsInQtEditableText () then
@@ -5625,6 +6078,10 @@ Script VlcHome ()
 		object oEdit,
 		string sVal
 
+	if IsInGoToTimeField () then
+		GoToSelectPart (VLC_GOTO_HOURS)
+		return
+	endIf
 	if UserBufferIsActive () || !IsInQtEditableText () then
 		PerformScript JAWSHome ()
 		return
@@ -5680,6 +6137,10 @@ Script VlcEnd ()
 		object oEdit,
 		string sVal
 
+	if IsInGoToTimeField () then
+		GoToSelectPart (VLC_GOTO_SECONDS)
+		return
+	endIf
 	if UserBufferIsActive () || !IsInQtEditableText () then
 		PerformScript JAWSEnd ()
 		return
@@ -5733,6 +6194,10 @@ Script VlcDelete ()
 		string sOldVal,
 		string sNewVal
 
+	if IsInGoToTimeField () then
+		GoToClearPart ()
+		return
+	endIf
 	if UserBufferIsActive () || !IsInQtEditableText () then
 		PerformScript Delete ()
 		return
@@ -5760,6 +6225,10 @@ Script VlcBackSpace ()
 		object oEdit,
 		string sOldVal
 
+	if IsInGoToTimeField () then
+		GoToClearPart ()
+		return
+	endIf
 	if UserBufferIsActive () || !IsInQtEditableText () then
 		PerformScript BackSpace ()
 		return
@@ -5957,6 +6426,10 @@ Script ScreenSensitiveHelp ()
 		UserBufferDeactivate ()
 		return
 	endIf
+	if IsInGoToTimeField () then
+		SayMessage (OT_USER_BUFFER, msgScreenSensitiveHelpGoToTime)
+		return
+	endIf
 
 	if IsTimeLayerActive () then
 		g_iTimeLayerUntilTick = 0
@@ -5979,4 +6452,98 @@ Script ScreenSensitiveHelp ()
 		return
 	endIf
 	PerformScript ScreenSensitiveHelp ()
+EndScript
+
+; =============================================================================
+; SECTION 13: Go to Time Digit, Space & Page Key Scripts
+; (These keys are bound everywhere in VLC, so elsewhere they keep doing what
+; they do without this script)
+; =============================================================================
+
+Void Function PerformQuickNavDigit (string sDigit)
+	; Default JAWS scripts of the digits in the Virtual Viewer
+	if sDigit == "1" then
+		PerformScript MoveToNextHeadingLevelOne ()
+	elif sDigit == "2" then
+		PerformScript MoveToNextHeadingLevelTwo ()
+	elif sDigit == "3" then
+		PerformScript MoveToNextHeadingLevelThree ()
+	elif sDigit == "4" then
+		PerformScript MoveToNextHeadingLevelFour ()
+	elif sDigit == "5" then
+		PerformScript MoveToNextHeadingLevelFive ()
+	elif sDigit == "6" then
+		PerformScript MoveToNextHeadingLevelSix ()
+	elif sDigit == "7" then
+		PerformScript SpeakPlaceMarkerN (1)
+	elif sDigit == "8" then
+		PerformScript SpeakPlaceMarkerN (2)
+	elif sDigit == "9" then
+		PerformScript SpeakPlaceMarkerN (3)
+	else
+		PerformScript SpeakPlaceMarkerN (4)
+	endIf
+EndFunction
+
+Script VlcGoToDigit ()
+	var
+		string sDigit
+
+	sDigit = StringRight (GetCurrentScriptKeyName (), 1)
+	if UserBufferIsActive () then
+		if QuickKeyNavigationModeActive () then
+			PerformQuickNavDigit (sDigit)
+		else
+			TypeCurrentScriptKey ()
+		endIf
+		return
+	endIf
+	if IsInGoToTimeField () then
+		GoToTypeDigit (StringToInt (sDigit))
+		return
+	endIf
+	TypeCurrentScriptKey ()
+	TrackQtTypedKey (sDigit)
+EndScript
+
+Script VlcGoToSpace ()
+	if UserBufferIsActive () then
+		PerformScript VirtualSpacebar ()
+		return
+	endIf
+	if IsInGoToTimeField () then
+		GoToSay (GoToTimeText ())
+		return
+	endIf
+	if IsGoToResetButton () then
+		TypeCurrentScriptKey ()
+		GoToResetPressed ()
+		return
+	endIf
+	TypeCurrentScriptKey ()
+	TrackQtTypedKey ("space")
+EndScript
+
+Script VlcPageUp ()
+	if IsInGoToTimeField () then
+		GoToChangeValue (10)
+		return
+	endIf
+	if SayAllInProgress () then
+		PerformScript IncreaseVoiceRateTemporary ()
+		return
+	endIf
+	PerformScript JAWSPageUp ()
+EndScript
+
+Script VlcPageDown ()
+	if IsInGoToTimeField () then
+		GoToChangeValue (-10)
+		return
+	endIf
+	if SayAllInProgress () then
+		PerformScript DecreaseVoiceRateTemporary ()
+		return
+	endIf
+	PerformScript JAWSPageDown ()
 EndScript

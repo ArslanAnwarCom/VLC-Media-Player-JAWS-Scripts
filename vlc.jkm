@@ -78,6 +78,21 @@ Control+Shift+LeftArrow=VlcSelectPreviousWord
 Control+X=VlcCut
 JAWSKey+Shift+DownArrow=VlcSaySelectedText
 
+; Go to Time dialog (passed through or given to the default script elsewhere)
+0=VlcGoToDigit
+1=VlcGoToDigit
+2=VlcGoToDigit
+3=VlcGoToDigit
+4=VlcGoToDigit
+5=VlcGoToDigit
+6=VlcGoToDigit
+7=VlcGoToDigit
+8=VlcGoToDigit
+9=VlcGoToDigit
+Space=VlcGoToSpace
+PageUp=VlcPageUp
+PageDown=VlcPageDown
+
 ; Verbosity toggle & Help
 JAWSKey+Shift+V=ToggleVerbosity
 JAWSKey+H=HotKeyHelp

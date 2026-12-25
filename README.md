@@ -17,6 +17,7 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, fe
 - **3-State Loop & Shuffle Announcements:** Pressing `L` announces `Loop all`, `Loop one`, or `No loop`; pressing `R` announces `Shuffle mode` and its checked/unchecked state.
 - **Recording Announcements:** Announces `Recording started` and `Recording stopped` when toggling recording via `Shift+R` or VLC's menu/toolbar, and reports `recording` in status readouts.
 - **Playback Speed Announcements:** Automatically announces speed changes (for example, `Speed: 1.25x`) via UIA property-change events and speed hotkeys (`[`, `]`, `=`, `+`, `-`), and pressing `=` always announces `Normal speed: 1.00x`.
+- **Accessible Go to Time Dialog:** In VLC's Go to Time dialog (`Control+T`), announces the current playback time and the hours, minutes, and seconds as you type or change them, moves to the next part automatically, and names the reset button.
 - **Window, Dialog & Menu Fixes:**
   - Announces the VLC window title when switching back into VLC.
   - Brings floating VLC panels, dialogs, or the anchored playlist to the front with `Control+Tab`.
@@ -75,6 +76,22 @@ When focused in VLC's Playlist tracks list (docked or undocked), JAWS announces 
 | `Control+Shift+V` (or `Control+V` when tracks are cut) | Move cut track(s) **above** the focused track (`Moved ... above <target>`); plain `Control+V` still opens VLC's Open URL dialog when nothing is cut |
 | `Control+Alt+V` | Move cut track(s) **below** the focused track (`Moved ... below <target>`) |
 | `Escape` | Cancel pending cut (`Cut cancelled`) or clear playlist selection (`Selection cleared`) |
+
+### Go to Time Dialog Shortcuts
+
+In the time field of VLC's Go to Time dialog (`Control+T`):
+
+| Shortcut (in the Time Field) | Action |
+| :--- | :--- |
+| `0` to `9` | Type the hours, minutes, or seconds; the next part is selected automatically when the current one is complete |
+| `Tab` / `Shift+Tab` | Move to the next / previous part, or leave the time field |
+| `Left` / `Right Arrow` (plain or `Control`) | Move to the previous / next part |
+| `Home` / `End` | Move to the hours / seconds |
+| `Up` / `Down Arrow` (plain or `Control`) | Change the current part by 1 |
+| `PageUp` / `PageDown` | Change the current part by 10 |
+| `Backspace` or `Delete` | Set the current part to 0 |
+| `Space` | Announce the whole time |
+| `Enter` | Go to the time |
 
 ## Installation
 
