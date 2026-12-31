@@ -1,0 +1,4 @@
+# Release build outputs
+bin/
+*.zip
+*_Installer.exe
