@@ -25,7 +25,7 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, fe
   - Strips raw HTML/style markup from Qt5 tooltips and descriptions.
 - **Playlist, Media Information & Qt5 Controls:**
   - Toggling the anchored playlist with `Control+L` announces `Playlist` / `Playlist closed`, focuses directly on the tracks list, and always speaks each track's **Title and Duration** (plus `selected` / `cut` state).
-  - Accessible Playlist multi-selection and drag-and-drop reordering (`Control+Space`, `Control+Up`/`Down`, `Shift+Up`/`Down`, `Control+A`, `Control+X`/`Control+Shift+X`, `Control+Shift+V`/`Control+V` above, `Control+Alt+V` below) without changing volume, pausing playback, or accidentally playing moved tracks.
+  - Accessible Playlist multi-selection and drag-and-drop reordering (`Control+Space`, `Control+Up`/`Down`, `Shift+Up`/`Down`, `Control+A`, `Control+X`/`Control+Shift+X`, `Control+Shift+V`/`Control+V` above, `Control+Alt+V` below) without changing volume, pausing playback, or accidentally playing moved tracks. Works with the whole playlist, including tracks that are not on screen, and announces a move only after checking the new order.
   - Scrolls and selects playlist items cleanly with `Up`/`Down Arrow`.
   - Prevents `Tab`/`Shift+Tab` from getting trapped at the end of multiline fields in the Media Information dialog and reads preceding labels for unnamed fields.
   - Announces spin button values on focus and value change.
@@ -40,7 +40,7 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, fe
 | `Enter` | Activate the currently selected playback control |
 | `JAWSKey+F5` | Restore focus to the playback controls pane |
 | `I` or `JAWSKey+PageDown` | Read playback status (track title, elapsed/total time, playing, recording, muted, modes) |
-| `T` then `E` | Enter time mode (`Command started`) and announce **elapsed time** |
+| `T` then `E` | Enter time mode (`Command started`, lasts 3 seconds, `Escape` cancels it) and announce **elapsed time** |
 | `T` then `R` | Enter time mode (`Command started`) and announce **remaining time** |
 | `T` then `T` | Enter time mode (`Command started`) and announce **total time** |
 | `Left` / `Right Arrow` (plain, `Shift`, `Control`, `Alt`, `Control+Alt`) | Seek backward / forward and announce elapsed time |
@@ -53,13 +53,14 @@ Accessibility scripts for **VLC Media Player 3.x** with **JAWS for Windows**, fe
 | `Shift+R` | Toggle Recording (`Recording started` / `Recording stopped`) |
 | `[` / `]` / `+` / `-` | Change playback speed and announce the new speed |
 | `=` | Reset playback speed to normal and announce `Normal speed: 1.00x` |
-| `Control+L` | Toggle the anchored Playlist view (`Playlist opened` / `Playlist closed`) and enable native playlist navigation |
+| `Control+L` | Toggle the anchored Playlist view (`Playlist` / `Playlist closed`) and enable native playlist navigation |
 | `Control+Tab` | Bring layered VLC dialogs/panels or the anchored playlist to the front |
 | `Escape` | Cancel a pending playlist cut or clear playlist selection, exit full screen (`Exited full screen`), or leave a stuck Qt5 menu and return focus |
 | `JAWSKey+Shift+V` | Toggle elapsed time and volume announcements on or off |
 | `JAWSKey+Q` | Announce the installed VLC script version/revision |
 | `JAWSKey+H` | Open the hotkey list in the JAWS Virtual Viewer |
 | `JAWSKey+F1` | Speak screen-sensitive help for the current VLC view |
+| `JAWSKey+Control+Shift+D` | Speak technical details about the VLC window, useful when reporting a problem |
 
 ### Playlist Multi-Selection & Accessible Reordering Shortcuts
 
