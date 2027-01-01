@@ -74,6 +74,10 @@ Void Function CancelAllVlcTimers ()
 		UnscheduleFunction (g_iPlPasteTimer)
 		g_iPlPasteTimer = 0
 	endIf
+	if g_iPlVolumeTimer then
+		UnscheduleFunction (g_iPlVolumeTimer)
+		g_iPlVolumeTimer = 0
+	endIf
 EndFunction
 
 Void Function ResetPlaylistSelection ()
@@ -84,6 +88,14 @@ Void Function ResetPlaylistSelection ()
 	g_colPlCutIdx = new collection
 	g_iPlCutCount = 0
 	g_bPlPasteAfter = FALSE
+EndFunction
+
+Void Function CheckPlaylistWindow ()
+	; The playlist was docked or undocked: forget the selection of the other window
+	if g_hPlWnd && g_hPlWnd != GetFocus () then
+		ResetPlaylistSelection ()
+	endIf
+	g_hPlWnd = GetFocus ()
 EndFunction
 
 Int Function EnsureUIA ()
@@ -1983,29 +1995,35 @@ Void Function ReportMuteStateDelayed ()
 	endIf
 EndFunction
 
-Void Function SayVolumeNow ()
+String Function GetVlcVolumeText ()
 	var
 		handle hMain,
-		object oMain,
 		object oVol,
+		string sVal
+
+	hMain = GetVlcMainWindowHandle ()
+	if !hMain then
+		return ""
+	endIf
+	oVol = GetVolumeDisplayElement (GetUIAElementForHandle (hMain))
+	if !oVol then
+		return ""
+	endIf
+	sVal = TrimString (GetElementValue (oVol))
+	if !StringIsBlank (sVal) && !StringContains (sVal, "%") then
+		sVal = sVal + "%"
+	endIf
+	return sVal
+EndFunction
+
+Void Function SayVolumeNow ()
+	var
 		string sVal
 
 	g_iVolumeTimer = 0
 	g_bIsMuted = FALSE
-	hMain = GetVlcMainWindowHandle ()
-	if !hMain then
-		return
-	endIf
-	oMain = GetUIAElementForHandle (hMain)
-	oVol = GetVolumeDisplayElement (oMain)
-	if !oVol then
-		return
-	endIf
-	sVal = TrimString (GetElementValue (oVol))
+	sVal = GetVlcVolumeText ()
 	if !StringIsBlank (sVal) then
-		if !StringContains (sVal, "%") then
-			sVal = sVal + "%"
-		endIf
 		SayFormattedMessage (OT_STATUS, msgVolume, sVal)
 		BrailleMessage (FormatString (msgVolume, sVal))
 	endIf
@@ -2456,7 +2474,8 @@ Void Function SelectPlaylistSibling (int bNext)
 			Beep ()
 		endIf
 	else
-		Beep ()
+		; Not on screen yet
+		TypePlaylistArrow (bNext)
 	endIf
 EndFunction
 
@@ -2511,6 +2530,10 @@ Int Function IsSourcesSidebarTree (object oTree)
 	endIf
 	oChildren = oTree.FindAll (TreeScope_Children, FSUIACreateTrueCondition ())
 	if !oChildren then
+		return FALSE
+	endIf
+	; Only the tracks list has column headers. A track can also be called "Internet".
+	if oChildren.Count > 0 && oChildren (0).ControlType == UIA_HeaderControlTypeId then
 		return FALSE
 	endIf
 	i = 0
@@ -2650,29 +2673,6 @@ Object Function ResolveFocusedPlaylistItem (object oTree, object oFocus)
 	endWhile
 
 	return oFallbackSel
-EndFunction
-
-Void Function FocusPlaylistRow (object oTarget)
-	var
-		object oScroll,
-		object oSel
-
-	if !oTarget then
-		return
-	endIf
-	oScroll = oTarget.GetScrollItemPattern ()
-	if oScroll then
-		oScroll.ScrollIntoView ()
-	endIf
-	oSel = oTarget.GetSelectionItemPattern ()
-	if oSel then
-		oSel.Select ()
-	endIf
-	oTarget.SetFocus ()
-	if !oTarget.HasKeyboardFocus && !(GetLegacyState (oTarget) & VLC_MSAA_STATE_FOCUSED) then
-		ClickUIAElement (oTarget, FALSE)
-		oTarget.SetFocus ()
-	endIf
 EndFunction
 
 String Function GetCellText (object oCell)
@@ -2862,7 +2862,7 @@ String Function GetSignatureDuration (string sSig)
 EndFunction
 
 Collection Function SortVisiblePlaylistRows (collection colRows)
-	; Sorts visible rows in-place by visual BoundingRectangle.Top (fixes stale Qt5 UIA child order after drops).
+	; Sorts visible rows in-place by their position on screen (VLC can report them in the wrong order after a move).
 	var
 		int iCount,
 		collection colVisPos,
@@ -2873,11 +2873,10 @@ Collection Function SortVisiblePlaylistRows (collection colRows)
 		int j,
 		int iCmpTop,
 		int bShift,
-		object oRow,
-		object oTmpObj,
-		object oRect,
+		collection colRow,
+		collection colTmp,
 		int iKeyTop,
-		object oKeyObj,
+		collection colKey,
 		int iPos
 
 	iCount = CollectionItemCount (colRows)
@@ -2892,12 +2891,11 @@ Collection Function SortVisiblePlaylistRows (collection colRows)
 
 	i = 0
 	while i < iCount
-		oRow = colRows [IntToString (i)]
-		oRect = oRow.BoundingRectangle
-		if oRect && (oRect.Right - oRect.Left) > 0 && (oRect.Bottom - oRect.Top) > 0 then
+		colRow = colRows [IntToString (i)]
+		if GetIntItem (colRow, "width") > 0 && GetIntItem (colRow, "height") > 0 then
 			colVisPos [IntToString (iVisCount)] = i
-			colVisObj [IntToString (iVisCount)] = oRow
-			colVisTop [IntToString (iVisCount)] = oRect.Top
+			colVisObj [IntToString (iVisCount)] = colRow
+			colVisTop [IntToString (iVisCount)] = GetIntItem (colRow, "top")
 			iVisCount = iVisCount + 1
 		endIf
 		i = i + 1
@@ -2911,37 +2909,308 @@ Collection Function SortVisiblePlaylistRows (collection colRows)
 	i = 1
 	while i < iVisCount
 		iKeyTop = colVisTop [IntToString (i)]
-		oKeyObj = colVisObj [IntToString (i)]
+		colKey = colVisObj [IntToString (i)]
 		j = i - 1
 		bShift = TRUE
 		while j >= 0 && bShift
 			iCmpTop = colVisTop [IntToString (j)]
 			if iCmpTop > iKeyTop then
-				oTmpObj = colVisObj [IntToString (j)]
+				colTmp = colVisObj [IntToString (j)]
 				colVisTop [IntToString (j + 1)] = iCmpTop
-				colVisObj [IntToString (j + 1)] = oTmpObj
+				colVisObj [IntToString (j + 1)] = colTmp
 				j = j - 1
 			else
 				bShift = FALSE
 			endIf
 		endWhile
 		colVisTop [IntToString (j + 1)] = iKeyTop
-		colVisObj [IntToString (j + 1)] = oKeyObj
+		colVisObj [IntToString (j + 1)] = colKey
 		i = i + 1
 	endWhile
 
 	i = 0
 	while i < iVisCount
 		iPos = colVisPos [IntToString (i)]
-		oTmpObj = colVisObj [IntToString (i)]
-		colRows [IntToString (iPos)] = oTmpObj
+		colTmp = colVisObj [IntToString (i)]
+		colRows [IntToString (iPos)] = colTmp
 		i = i + 1
 	endWhile
 
 	return colRows
 EndFunction
 
-Collection Function GetPlaylistRows (object oTree, object oFocusItem)
+; VLC gives UIA only the tracks that are on screen. Its MSAA object has every
+; track, with one header and one cell per track for every column (13 in VLC 3),
+; also for hidden columns. So the tracks are read through MSAA.
+;
+; A row is a collection: cell (MSAA child ID of its first cell, 0 when it was
+; read through UIA), left, top, width, height, and name and dur once they were read.
+
+Int Function GetIntItem (collection col, string sKey)
+	var
+		int iValue
+
+	iValue = col [sKey]
+	return iValue
+EndFunction
+
+Int Function IsTableAtPosition (object oTable, int iLeft, int iTop, int iWidth, int iHeight)
+	var
+		int iL,
+		int iT,
+		int iW,
+		int iH,
+		int iState
+
+	if !oTable then
+		return FALSE
+	endIf
+	; VLC keeps the hidden views of the playlist at the same position
+	iState = oTable.accState (0)
+	if (iState & VLC_MSAA_STATE_INVISIBLE) then
+		return FALSE
+	endIf
+	oTable.accLocation (intRef (iL), intRef (iT), intRef (iW), intRef (iH), 0)
+	return (iW > 0 && iH > 0
+		&& AbsDiff (iL, iLeft) <= 2 && AbsDiff (iT, iTop) <= 2
+		&& AbsDiff (iW, iWidth) <= 2 && AbsDiff (iH, iHeight) <= 2)
+EndFunction
+
+Object Function FindTableAtPosition (object oParent, int iLeft, int iTop, int iWidth, int iHeight, int iDepth)
+	var
+		object oChild,
+		object oFound,
+		int iCount,
+		int iRole,
+		int i
+
+	if !oParent || iDepth > 12 then
+		return Null ()
+	endIf
+	iCount = oParent.accChildCount
+	i = 1
+	while i <= iCount
+		oChild = oParent.accChild (i)
+		if oChild then
+			iRole = oChild.accRole (0)
+			if iRole == VLC_MSAA_ROLE_OUTLINE || iRole == VLC_MSAA_ROLE_LIST || iRole == VLC_MSAA_ROLE_TABLE then
+				if IsTableAtPosition (oChild, iLeft, iTop, iWidth, iHeight) then
+					return oChild
+				endIf
+			elif iRole != VLC_MSAA_ROLE_MENUBAR && iRole != VLC_MSAA_ROLE_MENUPOPUP && iRole != VLC_MSAA_ROLE_MENUITEM then
+				oFound = FindTableAtPosition (oChild, iLeft, iTop, iWidth, iHeight, iDepth + 1)
+				if oFound then
+					return oFound
+				endIf
+			endIf
+		endIf
+		i = i + 1
+	endWhile
+	return Null ()
+EndFunction
+
+Object Function GetTracksTableOfFocus (object oFocus)
+	; Returns oFocus or its parent when that is the tracks list, which is the only
+	; list in the main window with several columns
+	var
+		object oTable,
+		int iRole
+
+	if !oFocus then
+		return Null ()
+	endIf
+	oTable = oFocus
+	iRole = oTable.accRole (0)
+	if iRole == VLC_MSAA_ROLE_OUTLINEITEM then
+		oTable = oFocus.accParent
+		if !oTable then
+			return Null ()
+		endIf
+		iRole = oTable.accRole (0)
+	endIf
+	if iRole == VLC_MSAA_ROLE_OUTLINE && GetPlaylistColumnCount (oTable) > 1 then
+		return oTable
+	endIf
+	return Null ()
+EndFunction
+
+Object Function GetFocusedTracksTable ()
+	; Returns the MSAA object of the tracks list when it has the focus. VLC itself is asked
+	; which control has the focus, because UIA can also report the focus in the sources list.
+	var
+		object oWindow,
+		object oTable,
+		int iRole,
+		int iChild
+
+	oWindow = GetObjectFromEvent (GetFocus (), VLC_OBJID_CLIENT, 0, iChild)
+	if oWindow then
+		iRole = oWindow.accRole (0)
+		if iRole == VLC_MSAA_ROLE_DIALOG then
+			return Null () ; Lists in Preferences and other dialogs
+		endIf
+		oTable = oWindow.accFocus
+		oTable = GetTracksTableOfFocus (oTable)
+		if oTable then
+			return oTable
+		endIf
+	endIf
+	oTable = GetFocusObject (iChild)
+	return GetTracksTableOfFocus (oTable)
+EndFunction
+
+Object Function GetPlaylistTable (object oTree)
+	; Returns the MSAA object of the tracks list oTree, or Null when it can't be found
+	var
+		object oRect,
+		object oWindow,
+		handle hWnd,
+		int iWidth,
+		int iHeight,
+		int iChild
+
+	if !oTree then
+		return Null ()
+	endIf
+	oWindow = GetFocusedTracksTable ()
+	if oWindow then
+		g_oPlTable = oWindow
+		g_hPlTableWnd = GetFocus ()
+		return g_oPlTable
+	endIf
+	oRect = oTree.BoundingRectangle
+	if !oRect then
+		return Null ()
+	endIf
+	iWidth = oRect.Right - oRect.Left
+	iHeight = oRect.Bottom - oRect.Top
+	hWnd = GetFocus ()
+	if g_oPlTable && g_hPlTableWnd == hWnd
+	&& IsTableAtPosition (g_oPlTable, oRect.Left, oRect.Top, iWidth, iHeight) then
+		return g_oPlTable
+	endIf
+	g_hPlTableWnd = hWnd
+	oWindow = GetObjectFromEvent (hWnd, VLC_OBJID_CLIENT, 0, iChild)
+	g_oPlTable = FindTableAtPosition (oWindow, oRect.Left, oRect.Top, iWidth, iHeight, 0)
+	return g_oPlTable
+EndFunction
+
+Int Function GetPlaylistColumnCount (object oTable)
+	; Returns how many column headers the table has, 0 for views without columns
+	var
+		int iTotal,
+		int iCount,
+		int iRole
+
+	iTotal = oTable.accChildCount
+	iCount = 0
+	while iCount < iTotal
+		iRole = oTable.accRole (iCount + 1)
+		if iRole != VLC_MSAA_ROLE_COLUMNHEADER then
+			return iCount
+		endIf
+		iCount = iCount + 1
+	endWhile
+	return iCount
+EndFunction
+
+Collection Function NewPlaylistRow (object oTable, int iCell)
+	var
+		collection colRow,
+		int iL,
+		int iT,
+		int iW,
+		int iH
+
+	oTable.accLocation (intRef (iL), intRef (iT), intRef (iW), intRef (iH), iCell)
+	colRow = new collection
+	colRow ["cell"] = iCell
+	colRow ["left"] = iL
+	colRow ["top"] = iT
+	colRow ["width"] = iW
+	colRow ["height"] = iH
+	return colRow
+EndFunction
+
+Collection Function NewPlaylistRowFromUIA (object oCell)
+	var
+		collection colRow,
+		object oRect,
+		string sSig
+
+	colRow = new collection
+	sSig = GetPlaylistRowSignature (oCell)
+	colRow ["cell"] = 0
+	colRow ["name"] = GetSignatureTitle (sSig)
+	colRow ["dur"] = GetSignatureDuration (sSig)
+	colRow ["left"] = 0
+	colRow ["top"] = 0
+	colRow ["width"] = 0
+	colRow ["height"] = 0
+	oRect = oCell.BoundingRectangle
+	if oRect then
+		colRow ["left"] = oRect.Left
+		colRow ["top"] = oRect.Top
+		colRow ["width"] = oRect.Right - oRect.Left
+		colRow ["height"] = oRect.Bottom - oRect.Top
+	endIf
+	return colRow
+EndFunction
+
+String Function GetRowTitle (collection colRow)
+	; The title is only read when it is needed, as that takes longer
+	var
+		string sTitle
+
+	if !CollectionItemExists (colRow, "name") then
+		if g_oPlTable then
+			sTitle = TrimString (g_oPlTable.accName (GetIntItem (colRow, "cell")))
+		endIf
+		colRow ["name"] = sTitle
+	endIf
+	sTitle = colRow ["name"]
+	return sTitle
+EndFunction
+
+String Function GetRowSignature (collection colRow)
+	; Returns "Title\tDuration". The duration is only read when it is needed, as that takes longer.
+	var
+		int iCols,
+		int iCol,
+		int iCell,
+		int iL,
+		int iT,
+		int iW,
+		int iH,
+		string sText,
+		string sDur
+
+	if !CollectionItemExists (colRow, "dur") then
+		sDur = ""
+		if g_oPlTable then
+			iCols = GetPlaylistColumnCount (g_oPlTable)
+			iCol = 1
+			while iCol < iCols && StringIsBlank (sDur)
+				iCell = GetIntItem (colRow, "cell") + iCol
+				iW = 0
+				g_oPlTable.accLocation (intRef (iL), intRef (iT), intRef (iW), intRef (iH), iCell)
+				if iW > 0 then
+					sText = TrimString (g_oPlTable.accName (iCell))
+					if IsDurationText (sText) then
+						sDur = sText
+					endIf
+				endIf
+				iCol = iCol + 1
+			endWhile
+		endIf
+		colRow ["dur"] = sDur
+	endIf
+	sDur = colRow ["dur"]
+	return GetRowTitle (colRow) + "\t" + sDur
+EndFunction
+
+Collection Function GetPlaylistRowsFromUIA (object oTree, object oFocusItem)
+	; Fallback for when the MSAA object of the playlist is not available. UIA only has the tracks on screen.
 	var
 		collection colItems,
 		collection colRows,
@@ -3034,7 +3303,7 @@ Collection Function GetPlaylistRows (object oTree, object oFocusItem)
 	i = 0
 	while i < iItemCount
 		oItem = colItems [IntToString (i)]
-		colRows [IntToString (iOutIdx)] = oItem
+		colRows [IntToString (iOutIdx)] = NewPlaylistRowFromUIA (oItem)
 		iOutIdx = iOutIdx + 1
 		i = i + iColCount
 	endWhile
@@ -3042,15 +3311,51 @@ Collection Function GetPlaylistRows (object oTree, object oFocusItem)
 	return SortVisiblePlaylistRows (colRows)
 EndFunction
 
+Collection Function GetPlaylistRows (object oTree, object oFocusItem)
+	; Returns all tracks in playlist order, read from VLC again on every call
+	var
+		object oTable,
+		collection colRows,
+		int iTotal,
+		int iCols,
+		int iStep,
+		int iCell,
+		int iOutIdx
+
+	oTable = GetPlaylistTable (oTree)
+	if !oTable then
+		return GetPlaylistRowsFromUIA (oTree, oFocusItem)
+	endIf
+	iTotal = oTable.accChildCount
+	iCols = GetPlaylistColumnCount (oTable)
+	iStep = iCols
+	if iStep < 1 then
+		iStep = 1
+	endIf
+	if ((iTotal - iCols) / iStep) * iStep != iTotal - iCols then
+		return GetPlaylistRowsFromUIA (oTree, oFocusItem)
+	endIf
+
+	colRows = new collection
+	iOutIdx = 0
+	iCell = iCols + 1
+	while iCell <= iTotal
+		colRows [IntToString (iOutIdx)] = NewPlaylistRow (oTable, iCell)
+		iOutIdx = iOutIdx + 1
+		iCell = iCell + iStep
+	endWhile
+	return SortVisiblePlaylistRows (colRows)
+EndFunction
+
 Int Function GetPlaylistRowIndex (collection colRows, object oFocus)
+	; Returns the 0-based index of the row that the UIA element oFocus is in, or -1
 	var
 		int iCount,
 		int i,
 		object oFocusRect,
-		object oRow,
-		object oRowRect,
+		collection colRow,
+		int iHeight,
 		int iFocusMidY,
-		int iRowMidY,
 		int iDiff,
 		int iBestIdx,
 		int iBestDist,
@@ -3069,7 +3374,7 @@ Int Function GetPlaylistRowIndex (collection colRows, object oFocus)
 		return -1
 	endIf
 
-	; Pass 1: Match by vertical screen coordinate (most reliable in Qt5 multi-column QTreeView)
+	; Pass 1: Match by vertical screen coordinate, which is unique for every row
 	oFocusRect = oFocus.BoundingRectangle
 	if oFocusRect && (oFocusRect.Bottom - oFocusRect.Top) > 0 then
 		iFocusMidY = (oFocusRect.Top + oFocusRect.Bottom) / 2
@@ -3079,12 +3384,10 @@ Int Function GetPlaylistRowIndex (collection colRows, object oFocus)
 		iBestDist = 999999
 		i = 0
 		while i < iCount
-			oRow = colRows [IntToString (i)]
-			oRowRect = oRow.BoundingRectangle
-			if oRowRect && (oRowRect.Bottom - oRowRect.Top) > 0 then
-				iRowMidY = (oRowRect.Top + oRowRect.Bottom) / 2
-				iDiff = iRowMidY - iFocusMidY
-				if iDiff < 0 then iDiff = 0 - iDiff endIf
+			colRow = colRows [IntToString (i)]
+			iHeight = GetIntItem (colRow, "height")
+			if iHeight > 0 then
+				iDiff = AbsDiff (GetIntItem (colRow, "top") + iHeight / 2, iFocusMidY)
 				if iDiff <= iMaxTol && iDiff < iBestDist then
 					iBestDist = iDiff
 					iBestIdx = i
@@ -3097,30 +3400,50 @@ Int Function GetPlaylistRowIndex (collection colRows, object oFocus)
 		endIf
 	endIf
 
-	; Pass 2: Direct UIA element comparison
-	i = 0
-	while i < iCount
-		oRow = colRows [IntToString (i)]
-		if FSUIACompareElements (oRow, oFocus) then
-			return i
-		endIf
-		i = i + 1
-	endWhile
-
-	; Pass 3: Match by (Title, Duration) signature
+	; Pass 2: Match by (Title, Duration) signature
 	sFocusSig = GetPlaylistRowSignature (oFocus)
 	if !StringIsBlank (GetSignatureTitle (sFocusSig)) then
-		i = 0
-		while i < iCount
-			oRow = colRows [IntToString (i)]
-			if GetPlaylistRowSignature (oRow) == sFocusSig then
-				return i
-			endIf
-			i = i + 1
-		endWhile
+		return FindRowBySignature (colRows, sFocusSig, -1)
 	endIf
 
 	return -1
+EndFunction
+
+Int Function GetFocusedRowIndex (object oTree, object oItem)
+	; Like GetPlaylistRowIndex, but calculates the index from the position when VLC reports the
+	; first and last track where they belong. Reading every track is slow in big playlists.
+	var
+		object oTable,
+		object oRect,
+		collection colFirst,
+		collection colLast,
+		int iTotal,
+		int iCols,
+		int iCount,
+		int iHeight,
+		int iOffset
+
+	oTable = GetPlaylistTable (oTree)
+	oRect = oItem.BoundingRectangle
+	if oTable && oRect then
+		iTotal = oTable.accChildCount
+		iCols = GetPlaylistColumnCount (oTable)
+		if iCols > 0 then
+			iCount = (iTotal - iCols) / iCols
+			if iCount > 0 && iCount * iCols == iTotal - iCols then
+				colFirst = NewPlaylistRow (oTable, iCols + 1)
+				colLast = NewPlaylistRow (oTable, iCols + 1 + (iCount - 1) * iCols)
+				iHeight = GetIntItem (colFirst, "height")
+				iOffset = oRect.Top - GetIntItem (colFirst, "top")
+				if iHeight > 0 && iOffset >= 0
+				&& GetIntItem (colLast, "top") - GetIntItem (colFirst, "top") == (iCount - 1) * iHeight
+				&& (iOffset / iHeight) * iHeight == iOffset && iOffset / iHeight < iCount then
+					return iOffset / iHeight
+				endIf
+			endIf
+		endIf
+	endIf
+	return GetPlaylistRowIndex (GetPlaylistRows (oTree, oItem), oItem)
 EndFunction
 
 Int Function IsRowInIndexList (string sList, int iIdx)
@@ -3158,7 +3481,7 @@ Int Function SpeakPlaylistTrackRow (object oTree, object oItem)
 		sOut = sOut + ", " + sDur
 	endIf
 	if !StringIsBlank (g_sPlSelectedRows) || !StringIsBlank (g_sPlCutRows) then
-		iRowIdx = GetPlaylistRowIndex (GetPlaylistRows (oTree, oItem), oItem)
+		iRowIdx = GetFocusedRowIndex (oTree, oItem)
 		if IsRowInIndexList (g_sPlCutRows, iRowIdx) then
 			sOut = sOut + ", " + msgCutTag
 		elif IsRowInIndexList (g_sPlSelectedRows, iRowIdx) then
@@ -3227,7 +3550,7 @@ Int Function FindRowBySignature (collection colRows, string sSig, int iPreferIdx
 		int iCount,
 		int i,
 		string sWantTitle,
-		string sRowSig,
+		collection colRow,
 		int iBestExact,
 		int iBestExactDist,
 		int iBestTitle,
@@ -3243,18 +3566,18 @@ Int Function FindRowBySignature (collection colRows, string sSig, int iPreferIdx
 
 	i = 0
 	while i < iCount
-		sRowSig = GetPlaylistRowSignature (colRows [IntToString (i)])
+		colRow = colRows [IntToString (i)]
 		iDist = i - iPreferIdx
 		if iDist < 0 then iDist = 0 - iDist endIf
 		if iPreferIdx < 0 then iDist = i endIf
 
-		if sRowSig == sSig then
-			if iDist < iBestExactDist then
-				iBestExactDist = iDist
-				iBestExact = i
-			endIf
-		elif !StringIsBlank (sWantTitle) && GetSignatureTitle (sRowSig) == sWantTitle then
-			if iDist < iBestTitleDist then
+		if GetRowTitle (colRow) == sWantTitle then
+			if GetRowSignature (colRow) == sSig then
+				if iDist < iBestExactDist then
+					iBestExactDist = iDist
+					iBestExact = i
+				endIf
+			elif !StringIsBlank (sWantTitle) && iDist < iBestTitleDist then
 				iBestTitleDist = iDist
 				iBestTitle = i
 			endIf
@@ -3266,32 +3589,6 @@ Int Function FindRowBySignature (collection colRows, string sSig, int iPreferIdx
 		return iBestExact
 	endIf
 	return iBestTitle
-EndFunction
-
-Int Function IsRowVisibleInTree (object oRow, object oTreeRect, int iHeaderH)
-	var
-		object oRect,
-		int iMidY,
-		int iVpTop,
-		int iVpBot
-
-	if !oRow || !oTreeRect then
-		return FALSE
-	endIf
-	if !IsElementVisibleAndEnabled (oRow) then
-		return FALSE
-	endIf
-	oRect = oRow.BoundingRectangle
-	if !oRect || (oRect.right - oRect.left) <= 0 || (oRect.bottom - oRect.top) <= 0 then
-		return FALSE
-	endIf
-	iVpTop = oTreeRect.top + iHeaderH + 1
-	iVpBot = oTreeRect.bottom - 2
-	if iVpBot <= iVpTop then
-		iVpTop = oTreeRect.top + 2
-	endIf
-	iMidY = (oRect.top + oRect.bottom) / 2
-	return (iMidY >= iVpTop && iMidY <= iVpBot)
 EndFunction
 
 Int Function GetTreeHeaderHeight (object oTree)
@@ -3312,10 +3609,153 @@ Int Function GetTreeHeaderHeight (object oTree)
 	return 24
 EndFunction
 
-Int Function DragVisiblePlaylistRow (object oSrc, object oDst, int bPlaceAfter, object oTreeRect, int bIsLastRow)
+Collection Function GetPlaylistView (object oTree)
+	; Returns the left, top, right and bottom of the area that shows the tracks, below the column headers
 	var
-		object oSrcRect,
-		object oDstRect,
+		collection colView,
+		object oRect,
+		object oTable,
+		int iL,
+		int iT,
+		int iW,
+		int iHeaderH
+
+	colView = new collection
+	oRect = oTree.BoundingRectangle
+	if !oRect then
+		return colView
+	endIf
+	oTable = GetPlaylistTable (oTree)
+	if !oTable then
+		iHeaderH = GetTreeHeaderHeight (oTree)
+	elif GetPlaylistColumnCount (oTable) > 0 then
+		oTable.accLocation (intRef (iL), intRef (iT), intRef (iW), intRef (iHeaderH), 1)
+	else
+		iHeaderH = 0
+	endIf
+	colView ["left"] = oRect.Left + 2
+	colView ["top"] = oRect.Top + iHeaderH + 1
+	colView ["right"] = oRect.Right - 2
+	colView ["bottom"] = oRect.Bottom - 2
+	if GetIntItem (colView, "bottom") <= GetIntItem (colView, "top") then
+		colView ["top"] = oRect.Top + 2
+	endIf
+	return colView
+EndFunction
+
+Int Function IsRowInView (collection colRow, collection colView)
+	var
+		int iMidY
+
+	if GetIntItem (colRow, "width") <= 0 || GetIntItem (colRow, "height") <= 0 then
+		return FALSE
+	endIf
+	iMidY = GetIntItem (colRow, "top") + GetIntItem (colRow, "height") / 2
+	return (iMidY >= GetIntItem (colView, "top") && iMidY <= GetIntItem (colView, "bottom"))
+EndFunction
+
+Int Function GetFirstRowInView (collection colRows, collection colView)
+	var
+		int iCount,
+		int i
+
+	iCount = CollectionItemCount (colRows)
+	i = 0
+	while i < iCount
+		if IsRowInView (colRows [IntToString (i)], colView) then
+			return i
+		endIf
+		i = i + 1
+	endWhile
+	return -1
+EndFunction
+
+Int Function GetLastRowInView (collection colRows, collection colView)
+	var
+		int i
+
+	i = CollectionItemCount (colRows) - 1
+	while i >= 0
+		if IsRowInView (colRows [IntToString (i)], colView) then
+			return i
+		endIf
+		i = i - 1
+	endWhile
+	return -1
+EndFunction
+
+Void Function ScrollPlaylist (collection colView, int iNotches, int bDown)
+	; One notch of the mouse wheel scrolls 3 tracks. The wheel is sent straight to VLC.
+	var
+		int iWheel,
+		int iPos,
+		int iX,
+		int iY,
+		int i
+
+	iX = (GetIntItem (colView, "left") + GetIntItem (colView, "right")) / 2
+	iY = (GetIntItem (colView, "top") + GetIntItem (colView, "bottom")) / 2
+	iPos = iY * 65536 + (iX & 0xFFFF)
+	iWheel = VLC_WHEEL_NOTCH
+	if bDown then
+		iWheel = 0 - iWheel
+	endIf
+	i = 0
+	while i < iNotches
+		PostMessage (GetFocus (), VLC_WM_MOUSEWHEEL, iWheel, iPos)
+		i = i + 1
+	endWhile
+	Delay (1, TRUE)
+EndFunction
+
+Int Function ScrollToPlaylistRow (object oTree, int iRow, collection colView)
+	; Scrolls until the track is on screen. Returns whether that worked.
+	var
+		collection colRows,
+		int iFirst,
+		int iLast,
+		int iLastFirst,
+		int iDistance,
+		int iNotches,
+		int iSteps
+
+	iLastFirst = -1
+	iSteps = 0
+	while iSteps < 60
+		colRows = GetPlaylistRows (oTree, Null ())
+		if iRow >= CollectionItemCount (colRows) then
+			return FALSE
+		endIf
+		if IsRowInView (colRows [IntToString (iRow)], colView) then
+			return TRUE
+		endIf
+		iFirst = GetFirstRowInView (colRows, colView)
+		iLast = GetLastRowInView (colRows, colView)
+		if iFirst < 0 || iFirst == iLastFirst then
+			return FALSE ; The list doesn't scroll any further
+		endIf
+		iLastFirst = iFirst
+		if iRow < iFirst then
+			iDistance = iFirst - iRow
+		else
+			iDistance = iRow - iLast
+		endIf
+		iNotches = (iDistance + 2) / 3
+		if iNotches > 20 then iNotches = 20 endIf
+		ScrollPlaylist (colView, iNotches, (iRow > iLast))
+		iSteps = iSteps + 1
+	endWhile
+	return FALSE
+EndFunction
+
+Int Function DragVisiblePlaylistRow (collection colSrc, collection colDst, int bPlaceAfter, collection colView, int bIsLastRow)
+	var
+		int iSrcL,
+		int iSrcR,
+		int iDstL,
+		int iDstR,
+		int iDstT,
+		int iDstB,
 		int iSrcW,
 		int iDstW,
 		int iOffsetX,
@@ -3330,20 +3770,18 @@ Int Function DragVisiblePlaylistRow (object oSrc, object oDst, int bPlaceAfter, 
 		int iCurY,
 		int iLock
 
-	if !oSrc || !oDst then
-		return FALSE
-	endIf
-	oSrcRect = oSrc.BoundingRectangle
-	oDstRect = oDst.BoundingRectangle
-	if !oSrcRect || !oDstRect then
-		return FALSE
-	endIf
-	if (oSrcRect.Bottom - oSrcRect.Top) <= 0 || (oDstRect.Bottom - oDstRect.Top) <= 0 then
+	if GetIntItem (colSrc, "height") <= 0 || GetIntItem (colDst, "height") <= 0 then
 		return FALSE
 	endIf
 
-	iSrcW = oSrcRect.Right - oSrcRect.Left
-	iDstW = oDstRect.Right - oDstRect.Left
+	iSrcW = GetIntItem (colSrc, "width")
+	iSrcL = GetIntItem (colSrc, "left")
+	iSrcR = iSrcL + iSrcW
+	iDstW = GetIntItem (colDst, "width")
+	iDstL = GetIntItem (colDst, "left")
+	iDstR = iDstL + iDstW
+	iDstT = GetIntItem (colDst, "top")
+	iDstB = iDstT + GetIntItem (colDst, "height")
 	iOffsetX = iSrcW / 3
 	if iOffsetX > 60 then iOffsetX = 60 endIf
 	if iOffsetX < 20 then iOffsetX = 20 endIf
@@ -3355,28 +3793,28 @@ Int Function DragVisiblePlaylistRow (object oSrc, object oDst, int bPlaceAfter, 
 		g_iPlDragToggleOffset = 0
 	endIf
 
-	iSrcX = oSrcRect.Left + iOffsetX + g_iPlDragToggleOffset
-	if iSrcX >= oSrcRect.Right - 4 then
-		iSrcX = (oSrcRect.Left + oSrcRect.Right) / 2
+	iSrcX = iSrcL + iOffsetX + g_iPlDragToggleOffset
+	if iSrcX >= iSrcR - 4 then
+		iSrcX = (iSrcL + iSrcR) / 2
 	endIf
-	iSrcY = (oSrcRect.Top + oSrcRect.Bottom) / 2
+	iSrcY = GetIntItem (colSrc, "top") + GetIntItem (colSrc, "height") / 2
 
 	iOffsetX = iDstW / 3
 	if iOffsetX > 60 then iOffsetX = 60 endIf
 	if iOffsetX < 20 then iOffsetX = 20 endIf
-	iDstX = oDstRect.Left + iOffsetX
-	if iDstX >= oDstRect.Right - 4 then
-		iDstX = (oDstRect.Left + oDstRect.Right) / 2
+	iDstX = iDstL + iOffsetX
+	if iDstX >= iDstR - 4 then
+		iDstX = (iDstL + iDstR) / 2
 	endIf
 
 	if bPlaceAfter then
-		if bIsLastRow && oTreeRect && (oDstRect.Bottom + 6) < oTreeRect.Bottom then
-			iDstY = oDstRect.Bottom + 4
+		if bIsLastRow && (iDstB + 6) < GetIntItem (colView, "bottom") then
+			iDstY = iDstB + 4
 		else
-			iDstY = oDstRect.Bottom - 1
+			iDstY = iDstB - 1
 		endIf
 	else
-		iDstY = oDstRect.Top + 1
+		iDstY = iDstT + 1
 	endIf
 
 	; Break Qt5 QApplication::startDragDistance() (~10px) toward destination so Qt5 enters OLE DoDragDrop
@@ -3429,75 +3867,255 @@ Int Function DragVisiblePlaylistRow (object oSrc, object oDst, int bPlaceAfter, 
 	return TRUE
 EndFunction
 
+String Function GetPlaylistTitles (collection colRows)
+	; Returns the titles of all tracks in order, to compare the order before and after a move
+	var
+		string sTitles,
+		int iCount,
+		int i
+
+	sTitles = ""
+	iCount = CollectionItemCount (colRows)
+	i = 0
+	while i < iCount
+		sTitles = sTitles + GetRowTitle (colRows [IntToString (i)]) + "\n"
+		i = i + 1
+	endWhile
+	return sTitles
+EndFunction
+
+String Function GetTitlesAfterMove (collection colRows, int iSrcIdx, int iDstIdx, int bPlaceAfter)
+	; Returns what GetPlaylistTitles should return once the track is moved
+	var
+		string sTitles,
+		string sSrc,
+		int iCount,
+		int i
+
+	sTitles = ""
+	sSrc = GetRowTitle (colRows [IntToString (iSrcIdx)]) + "\n"
+	iCount = CollectionItemCount (colRows)
+	i = 0
+	while i < iCount
+		if i == iDstIdx && !bPlaceAfter then
+			sTitles = sTitles + sSrc
+		endIf
+		if i != iSrcIdx then
+			sTitles = sTitles + GetRowTitle (colRows [IntToString (i)]) + "\n"
+		endIf
+		if i == iDstIdx && bPlaceAfter then
+			sTitles = sTitles + sSrc
+		endIf
+		i = i + 1
+	endWhile
+	return sTitles
+EndFunction
+
+Int Function IsTitleAtTop (collection colRows, string sTitle, int iTop)
+	; Returns whether a track with this title is at the vertical position iTop
+	var
+		collection colRow,
+		int iCount,
+		int i
+
+	if StringIsBlank (sTitle) then
+		return FALSE
+	endIf
+	iCount = CollectionItemCount (colRows)
+	i = 0
+	while i < iCount
+		colRow = colRows [IntToString (i)]
+		if GetRowTitle (colRow) == sTitle && GetIntItem (colRow, "height") > 0 && AbsDiff (GetIntItem (colRow, "top"), iTop) <= 3 then
+			return TRUE
+		endIf
+		i = i + 1
+	endWhile
+	return FALSE
+EndFunction
+
+Int Function IsDirectlyNextTo (collection colRows, string sTitle, string sDstTitle, int bPlaceAfter)
+	; Returns whether sTitle is directly above (or below) sDstTitle. After a move VLC can
+	; report tracks in the wrong order or twice, but their positions on screen are right.
+	var
+		collection colRow,
+		int iCount,
+		int iWanted,
+		int i
+
+	if StringIsBlank (sTitle) || StringIsBlank (sDstTitle) || sTitle == sDstTitle then
+		return FALSE
+	endIf
+	iCount = CollectionItemCount (colRows)
+	i = 0
+	while i < iCount
+		colRow = colRows [IntToString (i)]
+		if GetRowTitle (colRow) == sDstTitle && GetIntItem (colRow, "height") > 0 then
+			if bPlaceAfter then
+				iWanted = GetIntItem (colRow, "top") + GetIntItem (colRow, "height")
+			else
+				iWanted = GetIntItem (colRow, "top") - GetIntItem (colRow, "height")
+			endIf
+			if IsTitleAtTop (colRows, sTitle, iWanted) then
+				return TRUE
+			endIf
+		endIf
+		i = i + 1
+	endWhile
+	return FALSE
+EndFunction
+
+Int Function DragAndVerifyPlaylistRow (object oTree, collection colRows, int iSrcIdx, int iDstIdx, int bPlaceAfter, collection colView)
+	; Drags a track and waits for VLC to reorder. Returns whether the track is in its new place.
+	var
+		collection colDst,
+		collection colNow,
+		string sBefore,
+		string sExpected,
+		string sNow,
+		string sPrevious,
+		string sSrcTitle,
+		string sDstTitle,
+		int iCount,
+		int iDropIdx,
+		int bDropAfter,
+		int iNewIdx,
+		int iNewTop,
+		int bCheckNeighbour,
+		int bCheckTop,
+		int iPolls
+
+	iCount = CollectionItemCount (colRows)
+	sBefore = GetPlaylistTitles (colRows)
+	sExpected = GetTitlesAfterMove (colRows, iSrcIdx, iDstIdx, bPlaceAfter)
+	colDst = colRows [IntToString (iDstIdx)]
+	sSrcTitle = GetRowTitle (colRows [IntToString (iSrcIdx)])
+	sDstTitle = GetRowTitle (colDst)
+
+	; Dropping above the next track is the same as dropping below this one, and more reliable
+	iDropIdx = iDstIdx
+	bDropAfter = bPlaceAfter
+	if bPlaceAfter && iDstIdx + 1 < iCount && iDstIdx + 1 != iSrcIdx then
+		if IsRowInView (colRows [IntToString (iDstIdx + 1)], colView) then
+			iDropIdx = iDstIdx + 1
+			bDropAfter = FALSE
+		endIf
+	endIf
+
+	iNewIdx = iDstIdx
+	if iSrcIdx < iDstIdx then iNewIdx = iNewIdx - 1 endIf
+	if bPlaceAfter then iNewIdx = iNewIdx + 1 endIf
+	iNewTop = GetIntItem (colDst, "top") + (iNewIdx - iDstIdx) * GetIntItem (colDst, "height")
+	bCheckNeighbour = !IsDirectlyNextTo (colRows, sSrcTitle, sDstTitle, bPlaceAfter)
+	bCheckTop = !IsTitleAtTop (colRows, sSrcTitle, iNewTop)
+
+	if !DragVisiblePlaylistRow (colRows [IntToString (iSrcIdx)], colRows [IntToString (iDropIdx)], bDropAfter, colView, (iDropIdx == iCount - 1)) then
+		return FALSE
+	endIf
+	if sExpected == sBefore then
+		return TRUE ; Tracks with the same title: the result can't be told apart
+	endIf
+
+	; VLC reorders in the background. Never drag again before it had time to finish,
+	; because a second drag would move whichever track is in that row by then.
+	sPrevious = ""
+	iPolls = 0
+	while iPolls < 10
+		colNow = GetPlaylistRows (oTree, Null ())
+		sNow = GetPlaylistTitles (colNow)
+		if sNow == sExpected then
+			return TRUE
+		endIf
+		if bCheckNeighbour && IsDirectlyNextTo (colNow, sSrcTitle, sDstTitle, bPlaceAfter) then
+			return TRUE
+		endIf
+		if bCheckTop && IsTitleAtTop (colNow, sSrcTitle, iNewTop) then
+			return TRUE
+		endIf
+		if sNow != sBefore && CollectionItemCount (colNow) == iCount && sNow == sPrevious then
+			return FALSE
+		endIf
+		sPrevious = sNow
+		Delay (1, TRUE)
+		iPolls = iPolls + 1
+	endWhile
+	return FALSE
+EndFunction
+
 Int Function MoveSinglePlaylistRow (object oTree, int iSrcIdx, int iDstIdx, int bPlaceAfter)
+	; Moves a track above (or below) another one, in several steps when they are not on screen
+	; together. Returns TRUE only when the playlist shows the track in its new place.
 	var
 		collection colRows,
+		collection colView,
 		int iCount,
-		object oTreeRect,
-		int iHeaderH,
-		object oSrc,
-		object oDst,
-		object oScroll
+		int iFirst,
+		int iLast,
+		int iEdge,
+		int iDistance,
+		int iNotches,
+		int iMaxNotches,
+		int bDown,
+		int iHop
 
-	if iSrcIdx == iDstIdx then
+	if iSrcIdx == iDstIdx
+	|| (!bPlaceAfter && iSrcIdx == iDstIdx - 1)
+	|| (bPlaceAfter && iSrcIdx == iDstIdx + 1) then
 		return TRUE
 	endIf
-	if !bPlaceAfter && iSrcIdx == iDstIdx - 1 then
-		return TRUE
-	endIf
-	if bPlaceAfter && iSrcIdx == iDstIdx + 1 then
-		return TRUE
-	endIf
 
-	colRows = GetPlaylistRows (oTree, Null ())
-	iCount = CollectionItemCount (colRows)
-	if iSrcIdx < 0 || iSrcIdx >= iCount || iDstIdx < 0 || iDstIdx >= iCount then
-		return FALSE
-	endIf
-
-	oTreeRect = oTree.BoundingRectangle
-	iHeaderH = GetTreeHeaderHeight (oTree)
-
-	oSrc = colRows [IntToString (iSrcIdx)]
-	if !IsRowVisibleInTree (oSrc, oTreeRect, iHeaderH) then
-		oScroll = oSrc.GetScrollItemPattern ()
-		if oScroll then
-			oScroll.ScrollIntoView ()
-			Delay (1)
-		endIf
-		colRows = GetPlaylistRows (oTree, Null ())
-		if iSrcIdx >= CollectionItemCount (colRows) then
-			return FALSE
-		endIf
-		oSrc = colRows [IntToString (iSrcIdx)]
-	endIf
-
-	oDst = colRows [IntToString (iDstIdx)]
-	if !IsRowVisibleInTree (oDst, oTreeRect, iHeaderH) then
-		oScroll = oDst.GetScrollItemPattern ()
-		if oScroll then
-			oScroll.ScrollIntoView ()
-			Delay (1)
-		endIf
+	iHop = 0
+	while iHop < 25
+		colView = GetPlaylistView (oTree)
 		colRows = GetPlaylistRows (oTree, Null ())
 		iCount = CollectionItemCount (colRows)
-		if iSrcIdx >= iCount || iDstIdx >= iCount then
+		if CollectionItemCount (colView) == 0
+		|| iSrcIdx < 0 || iSrcIdx >= iCount || iDstIdx < 0 || iDstIdx >= iCount then
 			return FALSE
 		endIf
-		oSrc = colRows [IntToString (iSrcIdx)]
-		oDst = colRows [IntToString (iDstIdx)]
-	endIf
+		if !IsRowInView (colRows [IntToString (iSrcIdx)], colView) then
+			if !ScrollToPlaylistRow (oTree, iSrcIdx, colView) then
+				return FALSE
+			endIf
+			colRows = GetPlaylistRows (oTree, Null ())
+			if CollectionItemCount (colRows) != iCount then
+				return FALSE
+			endIf
+		endIf
 
-	if !IsRowVisibleInTree (oSrc, oTreeRect, iHeaderH) || !IsRowVisibleInTree (oDst, oTreeRect, iHeaderH) then
-		return FALSE
-	endIf
+		if IsRowInView (colRows [IntToString (iDstIdx)], colView) then
+			return DragAndVerifyPlaylistRow (oTree, colRows, iSrcIdx, iDstIdx, bPlaceAfter, colView)
+		endIf
 
-	; When placing below a non-last row, dropping AboveItem on the next row is 100% equivalent and most reliable
-	if bPlaceAfter && (iDstIdx + 1) < iCount && IsRowVisibleInTree (colRows [IntToString (iDstIdx + 1)], oTreeRect, iHeaderH) then
-		return DragVisiblePlaylistRow (oSrc, colRows [IntToString (iDstIdx + 1)], FALSE, oTreeRect, FALSE)
-	endIf
+		; The destination is not on screen: move the track to the edge, scroll, and continue from there
+		iFirst = GetFirstRowInView (colRows, colView)
+		iLast = GetLastRowInView (colRows, colView)
+		if iFirst < 0 then
+			return FALSE
+		endIf
+		bDown = (iDstIdx > iLast)
+		if bDown then
+			iEdge = iLast
+			iDistance = iDstIdx - iLast
+		else
+			iEdge = iFirst
+			iDistance = iFirst - iDstIdx
+		endIf
+		if iSrcIdx != iEdge then
+			if !DragAndVerifyPlaylistRow (oTree, colRows, iSrcIdx, iEdge, bDown, colView) then
+				return FALSE
+			endIf
+			iSrcIdx = iEdge
+		endIf
 
-	return DragVisiblePlaylistRow (oSrc, oDst, bPlaceAfter, oTreeRect, (iDstIdx == iCount - 1))
+		; Keep the track at the edge on screen
+		iNotches = (iDistance + 2) / 3
+		iMaxNotches = (iLast - iFirst - 1) / 3
+		if iNotches > iMaxNotches then iNotches = iMaxNotches endIf
+		if iNotches < 1 then iNotches = 1 endIf
+		ScrollPlaylist (colView, iNotches, bDown)
+		iHop = iHop + 1
+	endWhile
+	return FALSE
 EndFunction
 
 Void Function ExecutePlaylistPasteDelayed ()
@@ -3510,21 +4128,21 @@ Void Function ExecutePlaylistPasteDelayed ()
 		string sAnchorSig,
 		int iAnchorIdx,
 		string sTargetTitle,
-		string sFirstCutTitle,
 		string sMovedTitle,
+		collection colSigs,
+		collection colIdx,
+		int iFound,
+		int iPending,
+		int iDone,
 		int iActualMoved,
-		int bAttemptedMove,
-		int iFinalFocus,
+		int iAttempt,
 		int iStep,
-		int iExpectedSrc,
 		string sSrcSig,
 		int iSrcIdx,
 		int iDstIdx,
+		int bMoved,
 		int bAlreadyInPlace,
-		int iNewSrcIdx,
-		int iNewDstIdx,
-		int iMovedNowIdx,
-		int iNewAnchorIdx,
+		int bContinue,
 		string sItemLabel,
 		string sMsg
 
@@ -3553,98 +4171,110 @@ Void Function ExecutePlaylistPasteDelayed ()
 		return
 	endIf
 
-	sAnchorSig = GetPlaylistRowSignature (colRows [IntToString (iTargetIdx)])
-	iAnchorIdx = iTargetIdx
-	sTargetTitle = GetSignatureTitle (sAnchorSig)
-	sFirstCutTitle = GetSignatureTitle (g_colPlCutSigs ["0"])
-	sMovedTitle = ""
-
-	iActualMoved = 0
-	bAttemptedMove = FALSE
-	iFinalFocus = iTargetIdx
+	; Keep only the cut tracks that are still in the playlist. The target itself stays where it is.
+	iPending = 0
+	iFound = 0
+	colSigs = new collection
+	colIdx = new collection
 	iStep = 0
 	while iStep < g_iPlCutCount
 		sSrcSig = g_colPlCutSigs [IntToString (iStep)]
-		iExpectedSrc = g_colPlCutIdx [IntToString (iStep)]
-
-		colRows = GetPlaylistRows (oTree, Null ())
-		iSrcIdx = FindRowBySignature (colRows, sSrcSig, iExpectedSrc)
-		iDstIdx = FindRowBySignature (colRows, sAnchorSig, iAnchorIdx)
-
-		if iSrcIdx >= 0 && iDstIdx >= 0 && iSrcIdx != iDstIdx then
-			bAlreadyInPlace = ((!bAfter && iSrcIdx == iDstIdx - 1) || (bAfter && iSrcIdx == iDstIdx + 1))
-			if !bAlreadyInPlace then
-				bAttemptedMove = TRUE
-				if MoveSinglePlaylistRow (oTree, iSrcIdx, iDstIdx, bAfter) then
-					; Verify move took effect; retry once if Qt5 missed the drop
-					colRows = GetPlaylistRows (oTree, Null ())
-					iNewSrcIdx = FindRowBySignature (colRows, sSrcSig, iDstIdx)
-					iNewDstIdx = FindRowBySignature (colRows, sAnchorSig, iDstIdx)
-					if iNewSrcIdx == iSrcIdx && iNewDstIdx == iDstIdx then
-						Delay (1, TRUE)
-						MoveSinglePlaylistRow (oTree, iSrcIdx, iDstIdx, bAfter)
-						colRows = GetPlaylistRows (oTree, Null ())
-						iNewSrcIdx = FindRowBySignature (colRows, sSrcSig, iDstIdx)
-						iNewDstIdx = FindRowBySignature (colRows, sAnchorSig, iDstIdx)
-					endIf
-					if iNewSrcIdx != iSrcIdx || iNewDstIdx != iDstIdx then
-						if StringIsBlank (sMovedTitle) then
-							sMovedTitle = GetSignatureTitle (sSrcSig)
-						endIf
-						iActualMoved = iActualMoved + 1
-					endIf
-				endIf
-			endIf
-
-			colRows = GetPlaylistRows (oTree, Null ())
-			iMovedNowIdx = FindRowBySignature (colRows, sSrcSig, iDstIdx)
-			if iMovedNowIdx >= 0 then
-				iFinalFocus = iMovedNowIdx
-			endIf
-
-			if bAfter then
-				; Next item lands immediately below the item we just moved
-				sAnchorSig = sSrcSig
-				if iMovedNowIdx >= 0 then
-					iAnchorIdx = iMovedNowIdx
-				else
-					iAnchorIdx = iDstIdx
-				endIf
-			else
-				iNewAnchorIdx = FindRowBySignature (colRows, sAnchorSig, iDstIdx)
-				if iNewAnchorIdx >= 0 then
-					iAnchorIdx = iNewAnchorIdx
-				endIf
+		iSrcIdx = FindRowBySignature (colRows, sSrcSig, GetIntItem (g_colPlCutIdx, IntToString (iStep)))
+		if iSrcIdx >= 0 then
+			iFound = iFound + 1
+			if iSrcIdx != iTargetIdx then
+				colSigs [IntToString (iPending)] = sSrcSig
+				colIdx [IntToString (iPending)] = iSrcIdx
+				iPending = iPending + 1
 			endIf
 		endIf
 		iStep = iStep + 1
 	endWhile
-
-	ResetPlaylistSelection ()
-
-	if iActualMoved <= 0 then
-		if bAttemptedMove then
-			SayMessage (OT_ERROR, msgPlMoveFailed)
-			BrailleMessage (msgPlMoveFailed)
-		else
-			SayMessage (OT_STATUS, msgPlAlreadyInPosition)
-			BrailleMessage (msgPlAlreadyInPosition)
-		endIf
+	if iFound == 0 then
+		ResetPlaylistSelection ()
+		SayMessage (OT_STATUS, msgPlCutNotAvailable)
+		BrailleMessage (msgPlCutNotAvailable)
 		return
 	endIf
 
-	; Refocus moved track cleanly
-	colRows = GetPlaylistRows (oTree, Null ())
-	if iFinalFocus >= 0 && iFinalFocus < CollectionItemCount (colRows) then
-		oFocus = colRows [IntToString (iFinalFocus)]
-		FocusPlaylistRow (oFocus)
+	sAnchorSig = GetRowSignature (colRows [IntToString (iTargetIdx)])
+	iAnchorIdx = iTargetIdx
+	sTargetTitle = GetSignatureTitle (sAnchorSig)
+	sMovedTitle = ""
+
+	; Find every track again by title and duration, because each move changes the order
+	iActualMoved = 0
+	iDone = 0
+	bContinue = TRUE
+	iStep = 0
+	while iStep < iPending && bContinue
+		sSrcSig = colSigs [IntToString (iStep)]
+		colRows = GetPlaylistRows (oTree, Null ())
+		iSrcIdx = FindRowBySignature (colRows, sSrcSig, GetIntItem (colIdx, IntToString (iStep)))
+		iDstIdx = FindRowBySignature (colRows, sAnchorSig, iAnchorIdx)
+		bMoved = FALSE
+		bAlreadyInPlace = FALSE
+		iAttempt = 0
+		while iAttempt < 3 && !bMoved && iSrcIdx >= 0 && iDstIdx >= 0
+			if (!bAfter && iSrcIdx == iDstIdx - 1) || (bAfter && iSrcIdx == iDstIdx + 1) then
+				bMoved = TRUE
+				bAlreadyInPlace = (iAttempt == 0)
+			elif MoveSinglePlaylistRow (oTree, iSrcIdx, iDstIdx, bAfter) then
+				bMoved = TRUE
+			else
+				; A failed drag can leave the track in another row
+				colRows = GetPlaylistRows (oTree, Null ())
+				iSrcIdx = FindRowBySignature (colRows, sSrcSig, iSrcIdx)
+				iDstIdx = FindRowBySignature (colRows, sAnchorSig, iDstIdx)
+				if iSrcIdx >= 0 && iDstIdx >= 0
+				&& ((!bAfter && iSrcIdx == iDstIdx - 1) || (bAfter && iSrcIdx == iDstIdx + 1)) then
+					bMoved = TRUE
+				endIf
+			endIf
+			iAttempt = iAttempt + 1
+		endWhile
+
+		if bMoved then
+			iDone = iDone + 1
+			if !bAlreadyInPlace then
+				if iActualMoved == 0 then
+					sMovedTitle = GetSignatureTitle (sSrcSig)
+				endIf
+				iActualMoved = iActualMoved + 1
+			endIf
+			colRows = GetPlaylistRows (oTree, Null ())
+			if bAfter then
+				; The next track goes directly below the one that was just moved
+				sAnchorSig = sSrcSig
+			endIf
+			iAnchorIdx = FindRowBySignature (colRows, sAnchorSig, iDstIdx)
+			if iAnchorIdx < 0 then
+				iAnchorIdx = iDstIdx
+			endIf
+		else
+			bContinue = FALSE
+		endIf
+		iStep = iStep + 1
+	endWhile
+
+	; VLC selects the track it moved, so it is not clicked here: a second click could play it
+	ResetPlaylistSelection ()
+
+	if iDone < iPending then
+		sMsg = FormatString (msgPlMoveNotCompleted, IntToString (iPending - iDone))
+		SayMessage (OT_ERROR, sMsg)
+		BrailleMessage (sMsg)
+		return
+	endIf
+	if iActualMoved == 0 then
+		SayMessage (OT_STATUS, msgPlAlreadyInPosition)
+		BrailleMessage (msgPlAlreadyInPosition)
+		return
 	endIf
 
 	if iActualMoved == 1 then
 		if !StringIsBlank (sMovedTitle) then
 			sItemLabel = sMovedTitle
-		elif !StringIsBlank (sFirstCutTitle) then
-			sItemLabel = sFirstCutTitle
 		else
 			sItemLabel = msgPlOneItem
 		endIf
@@ -3722,7 +4352,7 @@ Int Function TryCutPlaylistTracks (int bExplicitKey)
 		i = 0
 		while i < iCount
 			if IsRowInIndexList (g_sPlSelectedRows, i) then
-				sSig = GetPlaylistRowSignature (colRows [IntToString (i)])
+				sSig = GetRowSignature (colRows [IntToString (i)])
 				g_colPlCutSigs [IntToString (g_iPlCutCount)] = sSig
 				g_colPlCutIdx [IntToString (g_iPlCutCount)] = i
 				g_sPlCutRows = AddRowToIndexList (g_sPlCutRows, i)
@@ -3737,7 +4367,7 @@ Int Function TryCutPlaylistTracks (int bExplicitKey)
 			SayMessage (OT_STATUS, msgPlNoTrackFocused)
 			return TRUE
 		endIf
-		sSig = GetPlaylistRowSignature (colRows [IntToString (iIdx)])
+		sSig = GetRowSignature (colRows [IntToString (iIdx)])
 		g_colPlCutSigs ["0"] = sSig
 		g_colPlCutIdx ["0"] = iIdx
 		g_sPlCutRows = AddRowToIndexList ("", iIdx)
@@ -3758,48 +4388,255 @@ Int Function TryCutPlaylistTracks (int bExplicitKey)
 	return TRUE
 EndFunction
 
-Int Function MovePlaylistFocusStep (int bDown)
+Void Function SayPlaylistEdge (int bDown)
+	if bDown then
+		SayMessage (OT_STATUS, msgPlEnd)
+		BrailleMessage (msgPlEnd)
+	else
+		SayMessage (OT_STATUS, msgPlBeginning)
+		BrailleMessage (msgPlBeginning)
+	endIf
+EndFunction
+
+Int Function IsAtTableEdge (object oTable, object oItem, int bDown)
+	; Returns TRUE on the last (bDown) or first track, FALSE on other tracks, and -1 when unknown.
+	; oItem is the UIA element of the focused track, or Null when it is not known.
+	; This runs on every arrow key, so it reads all tracks only when the edge is likely.
+	var
+		object oRect,
+		collection colEdge,
+		collection colOther,
+		collection colRow,
+		int iTotal,
+		int iCols,
+		int iStep,
+		int iCount,
+		int iEdgeCell,
+		int iOtherCell,
+		int iCell,
+		int iState,
+		int iCol,
+		int iSpan,
+		int iTop,
+		int bFocused
+
+	iTotal = oTable.accChildCount
+	iCols = GetPlaylistColumnCount (oTable)
+	iStep = iCols
+	if iStep < 1 then
+		iStep = 1
+	endIf
+	iCount = (iTotal - iCols) / iStep
+	if iCount < 1 || iCount * iStep != iTotal - iCols then
+		return -1
+	endIf
+	iEdgeCell = iCols + 1
+	iOtherCell = iCols + 1 + (iCount - 1) * iStep
+	if bDown then
+		iEdgeCell = iOtherCell
+		iOtherCell = iCols + 1
+	endIf
+
+	bFocused = FALSE
+	iCol = 0
+	while iCol < iStep && !bFocused
+		iState = oTable.accState (iEdgeCell + iCol)
+		if (iState & VLC_MSAA_STATE_FOCUSED) then
+			bFocused = TRUE
+		endIf
+		iCol = iCol + 1
+	endWhile
+	colEdge = NewPlaylistRow (oTable, iEdgeCell)
+	iTop = GetIntItem (colEdge, "top")
+
+	if !bFocused then
+		; VLC can report the tracks in the wrong order after a move. So also compare with
+		; the place where the edge has to be, counted from the track at the other end.
+		if !oItem then
+			return FALSE
+		endIf
+		oRect = oItem.BoundingRectangle
+		if !oRect || oRect.Bottom <= oRect.Top then
+			return FALSE
+		endIf
+		iTop = oRect.Top
+		colOther = NewPlaylistRow (oTable, iOtherCell)
+		iSpan = (iCount - 1) * GetIntItem (colOther, "height")
+		if !bDown then
+			iSpan = 0 - iSpan
+		endIf
+		if AbsDiff (iTop, GetIntItem (colOther, "top") + iSpan) > 4 then
+			return FALSE
+		endIf
+	endIf
+
+	; It is the edge when no track is further down (or up)
+	iCell = iCols + 1
+	while iCell <= iTotal
+		colRow = NewPlaylistRow (oTable, iCell)
+		if GetIntItem (colRow, "height") > 0 then
+			if bDown && GetIntItem (colRow, "top") > iTop + 4 then
+				return FALSE
+			endIf
+			if !bDown && GetIntItem (colRow, "top") < iTop - 4 then
+				return FALSE
+			endIf
+		endIf
+		iCell = iCell + iStep
+	endWhile
+	return TRUE
+EndFunction
+
+Int Function IsAtUIAEdge (object oTree, object oItem, int bDown)
+	; For when the MSAA object is not available. UIA only has the tracks on screen, so the answer
+	; is -1 (unknown) unless there is free space below the last track: then all tracks are on screen.
+	var
+		collection colRows,
+		collection colLast,
+		object oRect,
+		int iCount,
+		int iIdx
+
+	if !oItem then
+		return -1
+	endIf
+	oRect = oTree.BoundingRectangle
+	colRows = GetPlaylistRowsFromUIA (oTree, oItem)
+	iCount = CollectionItemCount (colRows)
+	iIdx = GetPlaylistRowIndex (colRows, oItem)
+	if !oRect || iIdx < 0 then
+		return -1
+	endIf
+	if bDown && iIdx < iCount - 1 then
+		return FALSE
+	endIf
+	if !bDown && iIdx > 0 then
+		return FALSE
+	endIf
+	colLast = colRows [IntToString (iCount - 1)]
+	if GetIntItem (colLast, "top") + 2 * GetIntItem (colLast, "height") < oRect.Bottom then
+		return TRUE
+	endIf
+	return -1
+EndFunction
+
+Void Function CheckPlaylistVolumeLater ()
+	; At the ends of other lists, such as the sources, VLC changes the volume. Report it when that happens.
+	g_sPlVolumeBefore = GetVlcVolumeText ()
+	if g_iPlVolumeTimer then
+		UnscheduleFunction (g_iPlVolumeTimer)
+		g_iPlVolumeTimer = 0
+	endIf
+	if !StringIsBlank (g_sPlVolumeBefore) then
+		g_iPlVolumeTimer = ScheduleFunction ("ReportPlaylistVolumeChange", VLC_DELAY_STATE)
+	endIf
+EndFunction
+
+Void Function ReportPlaylistVolumeChange ()
+	var
+		string sNow
+
+	g_iPlVolumeTimer = 0
+	sNow = GetVlcVolumeText ()
+	if !StringIsBlank (sNow) && sNow != g_sPlVolumeBefore then
+		SayVolumeNow ()
+	endIf
+EndFunction
+
+Int Function HandlePlaylistArrow (int bDown)
+	; For plain Up and Down Arrow. Returns TRUE on the last or first track, where VLC would change
+	; the volume. Returns FALSE when the key still has to be performed.
 	var
 		object oFocus,
 		object oTree,
-		collection colRows,
-		int iCount,
-		int iIdx,
-		int iNext,
-		object oTarget,
-		object oScroll
+		object oItem,
+		object oTable,
+		int iEdge
+
+	if IsInMenu () then
+		return FALSE
+	endIf
+	oFocus = GetFocusedUIAElement ()
+	oTable = GetFocusedTracksTable ()
+	if oTable then
+		oItem = Null ()
+		if oFocus then
+			oTree = GetTrackContainerForElement (oFocus)
+			if oTree then
+				oItem = ResolveFocusedPlaylistItem (oTree, oFocus)
+			endIf
+		endIf
+		iEdge = IsAtTableEdge (oTable, oItem, bDown)
+	else
+		if !oFocus then
+			return FALSE
+		endIf
+		if !IsTrackItemType (oFocus.ControlType) && !IsTrackContainerType (oFocus.ControlType) then
+			return FALSE
+		endIf
+		if GetLegacyRole (GetUIAElementForHandle (GetForegroundWindow ())) == VLC_MSAA_ROLE_DIALOG then
+			return FALSE ; Lists in Preferences and other dialogs
+		endIf
+		oTree = GetTrackContainerForElement (oFocus)
+		if !oTree then
+			if IsInSourcesSidebar (oFocus) then
+				CheckPlaylistVolumeLater ()
+			endIf
+			return FALSE
+		endIf
+		if oTree.ControlType == UIA_TreeControlTypeId
+		&& !oTree.FindFirst (TreeScope_Children, FSUIACreateIntPropertyCondition (UIA_ControlTypePropertyId, UIA_HeaderControlTypeId)) then
+			CheckPlaylistVolumeLater () ; The sources list: it has no column headers
+			return FALSE
+		endIf
+		oItem = ResolveFocusedPlaylistItem (oTree, oFocus)
+		oTable = GetPlaylistTable (oTree)
+		if oTable then
+			iEdge = IsAtTableEdge (oTable, oItem, bDown)
+		else
+			iEdge = IsAtUIAEdge (oTree, oItem, bDown)
+		endIf
+	endIf
+	if iEdge == TRUE then
+		SayPlaylistEdge (bDown)
+		return TRUE
+	endIf
+	if iEdge < 0 then
+		CheckPlaylistVolumeLater ()
+	endIf
+	return FALSE
+EndFunction
+
+Void Function TypePlaylistArrow (int bDown)
+	; A plain arrow key also scrolls to tracks that are not on screen yet
+	if bDown then
+		TypeKey (cksDownArrow)
+	else
+		TypeKey (cksUpArrow)
+	endIf
+EndFunction
+
+Int Function MovePlaylistFocusStep (int bDown)
+	; For Control+Up and Control+Down Arrow. Returns FALSE outside the tracks list.
+	var
+		object oFocus
 
 	oFocus = GetFocusedUIAElement ()
+	if GetFocusedTracksTable () then
+		if !HandlePlaylistArrow (bDown) then
+			TypePlaylistArrow (bDown)
+		endIf
+		return TRUE
+	endIf
 	if !oFocus || oFocus.ControlType == UIA_EditControlTypeId || IsInMenu () then
 		return FALSE
 	endIf
-	oTree = GetTrackContainerForElement (oFocus)
-	if !oTree then
+	if !GetTrackContainerForElement (oFocus) then
 		return FALSE
 	endIf
-	oFocus = ResolveFocusedPlaylistItem (oTree, oFocus)
-
-	colRows = GetPlaylistRows (oTree, oFocus)
-	iCount = CollectionItemCount (colRows)
-	if iCount == 0 then
-		return TRUE
+	if !HandlePlaylistArrow (bDown) then
+		TypePlaylistArrow (bDown)
 	endIf
-	iIdx = GetPlaylistRowIndex (colRows, oFocus)
-	if iIdx < 0 then
-		iNext = 0
-	elif bDown then
-		iNext = iIdx + 1
-	else
-		iNext = iIdx - 1
-	endIf
-
-	if iNext < 0 || iNext >= iCount then
-		Beep ()
-		return TRUE
-	endIf
-
-	oTarget = colRows [IntToString (iNext)]
-	FocusPlaylistRow (oTarget)
 	return TRUE
 EndFunction
 
@@ -4497,7 +5334,7 @@ Void Function FocusChangedEventEx (handle hwndFocus, int nObject, int nChild, ha
 					if SpeakPlaylistTrackRow (oParent, oPrev) then
 						return
 					elif !StringIsBlank (g_sPlSelectedRows) || !StringIsBlank (g_sPlCutRows) then
-						iRole = GetPlaylistRowIndex (GetPlaylistRows (oParent, oPrev), oPrev)
+						iRole = GetFocusedRowIndex (oParent, oPrev)
 						FocusChangedEventEx (hwndFocus, nObject, nChild, hwndPrevFocus, nPrevObject, nPrevChild, nChangeDepth)
 						if IsRowInIndexList (g_sPlCutRows, iRole) then
 							SayMessage (OT_STATUS, msgCutTag)
@@ -5380,6 +6217,7 @@ Script VlcPlaylistToggleSelect ()
 	endIf
 	oFocus = ResolveFocusedPlaylistItem (oTree, oFocus)
 
+	CheckPlaylistWindow ()
 	colRows = GetPlaylistRows (oTree, oFocus)
 	iIdx = GetPlaylistRowIndex (colRows, oFocus)
 	if iIdx < 0 || iIdx >= CollectionItemCount (colRows) then
@@ -5387,7 +6225,7 @@ Script VlcPlaylistToggleSelect ()
 		return
 	endIf
 
-	sTitle = GetSignatureTitle (GetPlaylistRowSignature (colRows [IntToString (iIdx)]))
+	sTitle = GetRowTitle (colRows [IntToString (iIdx)])
 	if IsRowInIndexList (g_sPlSelectedRows, iIdx) then
 		g_sPlSelectedRows = RemoveRowFromIndexList (g_sPlSelectedRows, iIdx)
 		iCount = CountIndexList (g_sPlSelectedRows)
@@ -5420,8 +6258,6 @@ Void Function ExtendPlaylistSelection (int bDown)
 		int iCount,
 		int iIdx,
 		int iNext,
-		object oTarget,
-		object oScroll,
 		string sTitle,
 		string sMsg
 
@@ -5433,6 +6269,7 @@ Void Function ExtendPlaylistSelection (int bDown)
 	endIf
 	oFocus = ResolveFocusedPlaylistItem (oTree, oFocus)
 
+	CheckPlaylistWindow ()
 	colRows = GetPlaylistRows (oTree, oFocus)
 	iCount = CollectionItemCount (colRows)
 	if iCount == 0 then
@@ -5451,15 +6288,18 @@ Void Function ExtendPlaylistSelection (int bDown)
 	else
 		iNext = iIdx - 1
 	endIf
+	if iIdx < 0 then
+		TypePlaylistArrow (bDown)
+		return
+	endIf
 	if iNext < 0 || iNext >= iCount then
-		Beep ()
+		SayPlaylistEdge (bDown)
 		return
 	endIf
 
 	g_sPlSelectedRows = AddRowToIndexList (g_sPlSelectedRows, iNext)
-	oTarget = colRows [IntToString (iNext)]
-	FocusPlaylistRow (oTarget)
-	sTitle = GetSignatureTitle (GetPlaylistRowSignature (oTarget))
+	sTitle = GetRowTitle (colRows [IntToString (iNext)])
+	TypePlaylistArrow (bDown)
 	sMsg = FormatString (msgPlSelectedMany, sTitle, IntToString (CountIndexList (g_sPlSelectedRows)))
 	SayMessage (OT_STATUS, sMsg)
 	BrailleMessage (sMsg)
@@ -5502,6 +6342,7 @@ Script VlcPlaylistSelectAll ()
 		return
 	endIf
 
+	CheckPlaylistWindow ()
 	colRows = GetPlaylistRows (oTree, oFocus)
 	iCount = CollectionItemCount (colRows)
 	if iCount == 0 then
@@ -5750,6 +6591,9 @@ Script VlcUpArrow ()
 		GoToChangeValue (1)
 		return
 	endIf
+	if HandlePlaylistArrow (FALSE) then
+		return
+	endIf
 	if IsInPlaylistItem () then
 		SelectPlaylistSibling (FALSE)
 		return
@@ -5774,6 +6618,9 @@ Script VlcDownArrow ()
 	endIf
 	if IsInGoToTimeField () then
 		GoToChangeValue (-1)
+		return
+	endIf
+	if HandlePlaylistArrow (TRUE) then
 		return
 	endIf
 	if IsInPlaylistItem () then
@@ -6366,6 +7213,10 @@ Script VlcDiagnostics ()
 		object oMain,
 		object oFocus,
 		object oTree,
+		object oWindow,
+		object oTable,
+		int iRole,
+		int iChild,
 		object oRes,
 		object oVol,
 		collection colCtrls,
@@ -6385,11 +7236,34 @@ Script VlcDiagnostics ()
 	else
 		sMsg = sMsg + "; FocusType=none"
 	endIf
+	oWindow = GetObjectFromEvent (GetFocus (), VLC_OBJID_CLIENT, 0, iChild)
+	if oWindow then
+		iRole = oWindow.accRole (0)
+		sMsg = sMsg + "; WndRole=" + IntToString (iRole)
+		oTable = oWindow.accFocus
+		if oTable then
+			iRole = oTable.accRole (0)
+			sMsg = sMsg + "; AccFocusRole=" + IntToString (iRole)
+		else
+			sMsg = sMsg + "; AccFocus=none"
+		endIf
+	else
+		sMsg = sMsg + "; Wnd=none"
+	endIf
+	oTable = GetFocusedTracksTable ()
+	if oTable then
+		iRole = oTable.accChildCount
+		sMsg = sMsg + "; Tracks=" + IntToString (iRole) + "/" + IntToString (GetPlaylistColumnCount (oTable))
+			+ "; AtFirst=" + IntToString (IsAtTableEdge (oTable, Null (), FALSE))
+			+ "; AtLast=" + IntToString (IsAtTableEdge (oTable, Null (), TRUE))
+	else
+		sMsg = sMsg + "; Tracks=none"
+	endIf
 	oTree = GetTrackContainerForElement (oFocus)
 	if oTree then
 		oRes = ResolveFocusedPlaylistItem (oTree, oFocus)
 		colRows = GetPlaylistRows (oTree, oRes)
-		sMsg = sMsg + "; PlRows=" + IntToString (CollectionItemCount (colRows))
+		sMsg = sMsg + "; PlTable=" + IntToString (GetPlaylistTable (oTree) != Null ()) + "; PlRows=" + IntToString (CollectionItemCount (colRows))
 		if oRes then
 			sMsg = sMsg + "; PlRes=" + oRes.Name + " (idx=" + IntToString (GetPlaylistRowIndex (colRows, oRes)) + ", cells=" + IntToString (GetPlaylistRowCellCount (oRes)) + ", sig=" + GetPlaylistRowSignature (oRes) + ")"
 		else

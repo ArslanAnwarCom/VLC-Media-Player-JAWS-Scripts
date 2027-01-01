@@ -6,7 +6,7 @@
 
 Const
 	; Script version / revision announced on JAWSKey+Q
-	VLC_SCRIPT_REVISION = "1.1.2",
+	VLC_SCRIPT_REVISION = "1.1.3",
 
 	; Win32 WS_CAPTION style bitmask for fullscreen window detection
 	VLC_WS_CAPTION = 0x00C00000,
@@ -46,7 +46,12 @@ Const
 	VLC_MSAA_ROLE_DIALOG       = 0x00000012,
 	VLC_MSAA_ROLE_BORDER       = 0x00000013,
 	VLC_MSAA_ROLE_STATUSBAR    = 0x00000017,
+	VLC_MSAA_ROLE_TABLE        = 0x00000018,
+	VLC_MSAA_ROLE_COLUMNHEADER = 0x00000019,
+	VLC_MSAA_ROLE_LIST         = 0x00000021,
 	VLC_MSAA_ROLE_LISTITEM     = 0x00000022,
+	VLC_MSAA_ROLE_OUTLINE      = 0x00000023,
+	VLC_MSAA_ROLE_OUTLINEITEM  = 0x00000024,
 	VLC_MSAA_ROLE_STATICTEXT   = 0x00000029,
 	VLC_MSAA_ROLE_TEXT         = 0x0000002A,
 	VLC_MSAA_ROLE_PUSHBUTTON   = 0x0000002B,
@@ -83,6 +88,11 @@ Const
 	VLC_SC_TAB     = 0x0F,
 	VLC_SC_HOME    = 0x47,
 	VLC_SC_DELETE  = 0x53,
+
+	; MSAA object of a window, and the mouse wheel message that scrolls the playlist
+	VLC_OBJID_CLIENT    = -4,
+	VLC_WM_MOUSEWHEEL   = 0x020A,
+	VLC_WHEEL_NOTCH     = 7864320,
 
 	; Character classes for Qt editable text word navigation
 	VLC_ALPHANUM = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -139,6 +149,11 @@ Globals
 	int g_iPlCutCount,
 	int g_bPlPasteAfter,
 	int g_iPlDragToggleOffset,
+	handle g_hPlWnd,
+	object g_oPlTable,
+	handle g_hPlTableWnd,
+	string g_sPlVolumeBefore,
+	int g_iPlVolumeTimer,
 
 	; Qt5 Editable Text virtual caret & selection state
 	int g_iFakeCaret,

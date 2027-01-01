@@ -67,13 +67,13 @@ When focused in VLC's Playlist tracks list (docked or undocked), JAWS announces 
 
 | Shortcut (in Playlist Tracks) | Action |
 | :--- | :--- |
-| `Up` / `Down Arrow` | Move through playlist tracks (announces `Title, Duration`) without clearing selection |
+| `Up` / `Down Arrow` | Move through playlist tracks (announces `Title, Duration`) without clearing selection; announces `Beginning of playlist` / `End of playlist` at the ends instead of changing the volume |
 | `Control+Up` / `Control+Down` | Move through playlist tracks without changing volume and without clearing selection |
 | `Control+Space` | Select or unselect the focused track (`Selected <title>, N items selected` / `Unselected <title>`) without pausing playback |
 | `Shift+Up` / `Shift+Down` | Extend selection to the previous or next track |
 | `Control+A` | Select all tracks in the playlist |
 | `Control+X` or `Control+Shift+X` | Cut selected track(s) (or focused track) for moving (`Cut ..., ready to move`) |
-| `Control+Shift+V` (or `Control+V` when tracks are cut) | Move cut track(s) **above** the focused track (`Moved ... above <target>`); plain `Control+V` still opens VLC's Open URL dialog when nothing is cut |
+| `Control+Shift+V` (or `Control+V` when tracks are cut) | Move cut track(s) **above** the focused track (`Moved ... above <target>`, or `Move not completed` if VLC did not move every track); plain `Control+V` still opens VLC's Open URL dialog when nothing is cut |
 | `Control+Alt+V` | Move cut track(s) **below** the focused track (`Moved ... below <target>`) |
 | `Escape` | Cancel pending cut (`Cut cancelled`) or clear playlist selection (`Selection cleared`) |
 

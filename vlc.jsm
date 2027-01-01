@@ -253,8 +253,20 @@ Cannot paste here
 Already in position, no items moved
 @@
 
-@msgPlMoveFailed
-Could not move items
+@msgPlMoveNotCompleted
+Move not completed, %1 not moved. Check the playlist order
+@@
+
+@msgPlCutNotAvailable
+Cut items are no longer available
+@@
+
+@msgPlBeginning
+Beginning of playlist
+@@
+
+@msgPlEnd
+End of playlist
 @@
 
 @msgPlMovedAboveTarget
@@ -362,7 +374,7 @@ Up/Down Arrow (and Control+Up/Down Arrow): Adjust volume and announce the new vo
 =: Reset playback speed to normal and announce Normal speed: 1.00x.
 
 Playlist Multi-Selection & Reordering (inside Playlist tracks):
-Up/Down or Control+Up/Down Arrow: Navigate tracks (speaks Title, Duration) without clearing selection or changing volume.
+Up/Down or Control+Up/Down Arrow: Navigate tracks (speaks Title, Duration) without clearing selection or changing volume (announces Beginning of playlist or End of playlist at the ends).
 Control+Space: Select or unselect the focused track without pausing playback.
 Shift+Up/Down Arrow: Extend selection to the previous or next track.
 Control+A: Select all tracks in the playlist.
